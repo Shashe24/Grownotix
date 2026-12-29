@@ -1733,12 +1733,22 @@ window.QrModule = (function () {
     grid.innerHTML = pageItems
       .map((qr) => {
         const url = buildQrUrl(qr.qr_id);
-        const optionsHtml = events
-          .map((ev) => {
-            const selected = Number(qr.active_event_id) === Number(ev.id) ? "selected" : "";
-            return `<option value="${ev.id}" ${selected}>${escapeHtml(ev.name)} (${escapeHtml(ev.event_date)})</option>`;
-          })
-          .join("");
+        const qrCateringId = qr.catering_id ? Number(qr.catering_id) : null;
+        const eligibleEvents = events.filter((ev) => {
+          const evCateringId = ev.catering_id ? Number(ev.catering_id) : null;
+          return qrCateringId !== null ? evCateringId === qrCateringId : evCateringId === null;
+        });
+        const optionsHtml = eligibleEvents.length
+          ? eligibleEvents
+              .map((ev) => {
+                const selected = Number(qr.active_event_id) === Number(ev.id) ? "selected" : "";
+                return `<option value="${ev.id}" ${selected}>${escapeHtml(ev.name)} (${escapeHtml(ev.event_date)})</option>`;
+              })
+              .join("")
+          : `<option value="" disabled>No events for this catering yet</option>`;
+        const assignScopeNote = qrCateringId !== null
+          ? `<div class="help-text">Only events for <strong>${escapeHtml(qr.catering_name || "this catering")}</strong></div>`
+          : `<div class="help-text">Only unlinked events (no catering assigned)</div>`;
 
         const statusBadge = qr.active_event_id
           ? `<span class="badge badge-active">Online</span>`
@@ -1805,6 +1815,7 @@ window.QrModule = (function () {
                     <option value="">— Unassigned —</option>
                     ${optionsHtml}
                   </select>
+                  ${assignScopeNote}
                 </div>
                 <div class="qr-card-actions">
                   <button type="button" class="btn btn-secondary btn-xs" data-qr-action="assign" data-qr-id="${escapeHtml(qr.qr_id)}">

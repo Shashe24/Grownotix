@@ -464,12 +464,45 @@
       <div class="panel-header">
         <div>
           <h2>Reviews</h2>
-          <p class="panel-subtitle">View guest ratings and comments collected for each event. (Guest submission UI comes in Phase 2.)</p>
+          <p class="panel-subtitle">Loaded directly from permanent <strong>Cloudflare R2</strong> files (<code>reviews/</code>) — includes active and archived events.</p>
         </div>
-        <div class="row-gap-sm wrap">
-          <select id="reviews-event-select" class="input-select" aria-label="Select event for reviews">
-            <option value="">Select an event...</option>
-          </select>
+        <button type="button" id="refresh-reviews-btn" class="btn btn-secondary">Refresh from R2</button>
+      </div>
+
+      <div class="card mb-lg">
+        <div class="toolbar toolbar-tight reviews-toolbar">
+          <div class="combo" id="reviews-catering-combo">
+            <input
+              type="text"
+              id="reviews-catering-search"
+              class="combo-input"
+              placeholder="Search or select catering..."
+              autocomplete="off"
+              aria-label="Search or select catering"
+              aria-expanded="false"
+              aria-haspopup="listbox"
+            />
+            <button type="button" class="combo-clear hidden" id="reviews-catering-clear" aria-label="Clear catering filter">&times;</button>
+            <button type="button" class="combo-toggle" id="reviews-catering-toggle" aria-label="Toggle catering list" tabindex="-1">&#9662;</button>
+            <div class="combo-menu hidden" id="reviews-catering-menu" role="listbox" aria-label="Catering options"></div>
+          </div>
+
+          <div class="combo" id="reviews-event-combo">
+            <input
+              type="text"
+              id="reviews-event-search"
+              class="combo-input"
+              placeholder="Search or select event..."
+              autocomplete="off"
+              aria-label="Search or select event"
+              aria-expanded="false"
+              aria-haspopup="listbox"
+            />
+            <button type="button" class="combo-clear hidden" id="reviews-event-clear" aria-label="Clear event filter">&times;</button>
+            <button type="button" class="combo-toggle" id="reviews-event-toggle" aria-label="Toggle event list" tabindex="-1">&#9662;</button>
+            <div class="combo-menu hidden" id="reviews-event-menu" role="listbox" aria-label="Event options"></div>
+          </div>
+
           <select id="reviews-rating-filter" class="input-select-sm" aria-label="Filter by star rating">
             <option value="all">All Ratings</option>
             <option value="5">5 Stars</option>
@@ -478,7 +511,6 @@
             <option value="2">2 Stars</option>
             <option value="1">1 Star</option>
           </select>
-          <button type="button" id="refresh-reviews-btn" class="btn btn-secondary" disabled>Refresh</button>
         </div>
       </div>
 
@@ -494,7 +526,7 @@
       </div>
 
       <div id="reviews-list-container" class="card">
-        <div class="empty-state">Select an event above to view its reviews.</div>
+        <div class="empty-state">Loading reviews from R2...</div>
       </div>
     </section>
   </main>

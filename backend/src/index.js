@@ -301,7 +301,10 @@ export default {
         return await handleDeleteQr(qrId, env, cors.headers);
       }
 
-      // --- REVIEWS VIEWER ---
+      // --- REVIEWS VIEWER (reads directly from R2 reviews/ bucket, including archived deleted events) ---
+      if (method === "GET" && path === "/api/reviews") {
+        return await handleListAllReviewsFromR2(env, cors.headers);
+      }
       const reviewsMatch = path.match(/^\/api\/reviews\/(\d+)$/);
       if (method === "GET" && reviewsMatch) {
         const eventId = parsePositiveInt(reviewsMatch[1]);
@@ -735,12 +738,12 @@ async function handleCreateEvent(request, env, corsHeaders) {
     .bind(newEventId, catCheck.cateringId, name, eventDate, notes, templateId, isActive)
     .run();
 
-  // Every event automatically gets its OWN separate QR code & live link
+  // Every event automatically gets its OWN separate QR code & live link (locked to its catering)
   const eventQrId = generateQrId();
   await env.DB.prepare(
-    "INSERT INTO qr_codes (qr_id, active_event_id) VALUES (?, ?)"
+    "INSERT INTO qr_codes (qr_id, catering_id, active_event_id) VALUES (?, ?, ?)"
   )
-    .bind(eventQrId, newEventId)
+    .bind(eventQrId, catCheck.cateringId, newEventId)
     .run();
 
   const created = await env.DB.prepare(
@@ -822,7 +825,8 @@ async function handleDeleteEvent(eventId, env, corsHeaders) {
   const existing = await env.DB.prepare("SELECT id FROM events WHERE id = ?").bind(eventId).first();
   if (!existing) return jsonResponse({ error: "Event not found." }, 404, corsHeaders);
 
-  // Clean up R2 files for this event's custom templates and reviews JSON
+  // Clean up R2 files for this event's custom templates ONLY.
+  // Reviews JSON in R2 is kept PERMANENTLY as an archive even after the event is deleted.
   const { results: templates } = await env.DB.prepare(
     "SELECT r2_path FROM custom_templates WHERE event_id = ?"
   )
@@ -841,10 +845,19 @@ async function handleDeleteEvent(eventId, env, corsHeaders) {
         }
       }
     }
+
+    // Ensure the latest reviews snapshot is archived permanently in R2 before removing D1 rows
     try {
-      await env.UPLOADS.delete(getEventReviewsR2Key(eventId));
+      const payload = await buildEventReviewsPayloadFromD1(env, eventId);
+      if (payload && payload.reviews.length > 0) {
+        payload.event_deleted = true;
+        payload.event_deleted_at = new Date().toISOString();
+        await env.UPLOADS.put(getEventReviewsR2Key(eventId), JSON.stringify(payload, null, 2), {
+          httpMetadata: { contentType: "application/json; charset=utf-8" },
+        });
+      }
     } catch (err) {
-      console.error("Failed to delete event reviews JSON from R2:", err);
+      console.error("Failed to archive event reviews JSON to R2 before delete:", err);
     }
   }
 
@@ -1101,11 +1114,12 @@ async function handleListQrCodes(env, corsHeaders) {
     `SELECT
        q.qr_id, q.active_event_id, COALESCE(q.show_logo, 0) AS show_logo, q.design_json, q.created_at,
        e.name AS event_name, e.event_date AS event_date, e.is_active AS event_is_active,
-       e.catering_id AS catering_id, ec.catering_name AS catering_name,
+       COALESCE(q.catering_id, e.catering_id) AS catering_id,
+       ec.catering_name AS catering_name,
        ec.logo_r2_path AS catering_logo_r2_path, ec.updated_at AS catering_updated_at
      FROM qr_codes q
      LEFT JOIN events e ON e.id = q.active_event_id
-     LEFT JOIN caterings ec ON ec.id = e.catering_id
+     LEFT JOIN caterings ec ON ec.id = COALESCE(q.catering_id, e.catering_id)
      ORDER BY q.created_at DESC, q.qr_id ASC`
   ).all();
 
@@ -1180,6 +1194,23 @@ async function handleAssignQr(request, env, corsHeaders) {
     );
   }
 
+  // Look up existing QR's locked catering company (persists even after unassigning)
+  const existingQr = isNewGenerated
+    ? null
+    : await env.DB.prepare(
+        `SELECT q.qr_id, COALESCE(q.catering_id, e.catering_id) AS catering_id,
+                c.catering_name AS catering_name
+         FROM qr_codes q
+         LEFT JOIN events e ON e.id = q.active_event_id
+         LEFT JOIN caterings c ON c.id = COALESCE(q.catering_id, e.catering_id)
+         WHERE q.qr_id = ?`
+      )
+        .bind(qrId)
+        .first();
+
+  let lockedCateringId = existingQr && existingQr.catering_id ? Number(existingQr.catering_id) : null;
+  const lockedCateringName = existingQr?.catering_name || "this catering company";
+
   let activeEventId = null;
   if (
     parsed.data.active_event_id !== undefined &&
@@ -1190,28 +1221,55 @@ async function handleAssignQr(request, env, corsHeaders) {
     if (!activeEventId) {
       return jsonResponse({ error: "active_event_id must be a positive integer or null." }, 400, corsHeaders);
     }
-    const eventExists = await env.DB.prepare("SELECT id FROM events WHERE id = ?")
+    const targetEvent = await env.DB.prepare(
+      `SELECT e.id, e.name, e.catering_id, c.catering_name
+       FROM events e
+       LEFT JOIN caterings c ON c.id = e.catering_id
+       WHERE e.id = ?`
+    )
       .bind(activeEventId)
       .first();
-    if (!eventExists) {
+    if (!targetEvent) {
       return jsonResponse({ error: "Assigned event not found." }, 404, corsHeaders);
+    }
+
+    const eventCateringId = targetEvent.catering_id ? Number(targetEvent.catering_id) : null;
+
+    if (lockedCateringId !== null) {
+      if (eventCateringId !== lockedCateringId) {
+        return jsonResponse(
+          {
+            error: `This QR code belongs to ${lockedCateringName}. You can only assign events from ${lockedCateringName}.`,
+          },
+          403,
+          corsHeaders
+        );
+      }
+    } else if (eventCateringId !== null) {
+      // Unlinked QR gets locked to the first catering event assigned to it
+      lockedCateringId = eventCateringId;
     }
   }
 
   await env.DB.prepare(
-    `INSERT INTO qr_codes (qr_id, active_event_id)
-     VALUES (?, ?)
-     ON CONFLICT(qr_id) DO UPDATE SET active_event_id = excluded.active_event_id`
+    `INSERT INTO qr_codes (qr_id, catering_id, active_event_id)
+     VALUES (?, ?, ?)
+     ON CONFLICT(qr_id) DO UPDATE SET
+       active_event_id = excluded.active_event_id,
+       catering_id = COALESCE(qr_codes.catering_id, excluded.catering_id)`
   )
-    .bind(qrId, activeEventId)
+    .bind(qrId, lockedCateringId, activeEventId)
     .run();
 
   const saved = await env.DB.prepare(
     `SELECT
        q.qr_id, q.active_event_id, q.created_at,
+       COALESCE(q.catering_id, e.catering_id) AS catering_id,
+       ec.catering_name AS catering_name,
        e.name AS event_name, e.event_date AS event_date, e.is_active AS event_is_active
      FROM qr_codes q
      LEFT JOIN events e ON e.id = q.active_event_id
+     LEFT JOIN caterings ec ON ec.id = COALESCE(q.catering_id, e.catering_id)
      WHERE q.qr_id = ?`
   )
     .bind(qrId)
@@ -1331,24 +1389,163 @@ async function readEventReviewsFromR2(env, eventId) {
   return { r2_path: synced.r2_path, payload: synced.payload, source: "r2_json" };
 }
 
+async function handleListAllReviewsFromR2(env, corsHeaders) {
+  const { results: activeEventRows } = await env.DB.prepare(
+    "SELECT id FROM events"
+  ).all();
+  const activeEventIds = new Set((activeEventRows || []).map((r) => Number(r.id)));
+
+  const events = [];
+  const allReviews = [];
+  const cateringsMap = new Map();
+  const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  let sum = 0;
+  let totalFiles = 0;
+
+  if (env.UPLOADS && typeof env.UPLOADS.list === "function") {
+    let cursor = undefined;
+    for (let page = 0; page < 20; page++) {
+      const listed = await env.UPLOADS.list({
+        prefix: "reviews/",
+        ...(cursor ? { cursor } : {}),
+      });
+      const objects = Array.isArray(listed?.objects) ? listed.objects : [];
+      for (const objMeta of objects) {
+        const key = String(objMeta?.key || "");
+        const idMatch = key.match(/^reviews\/event-(\d+)\.json$/);
+        if (!idMatch) continue;
+        const fileEventId = Number(idMatch[1]);
+        if (!Number.isFinite(fileEventId)) continue;
+
+        try {
+          const obj = await env.UPLOADS.get(key);
+          if (!obj) continue;
+          const payload = await obj.json();
+          if (!payload || !Array.isArray(payload.reviews)) continue;
+
+          totalFiles += 1;
+          const isDeleted = Boolean(payload.event_deleted) || !activeEventIds.has(fileEventId);
+          const evName = payload.event_name || `Event #${fileEventId}`;
+          const evDate = payload.event_date || "";
+          const catId = payload.catering_id || null;
+          const catName = payload.catering_name || "";
+
+          if (catName) {
+            const catKey = catId ? String(catId) : catName.toLowerCase();
+            if (!cateringsMap.has(catKey)) {
+              cateringsMap.set(catKey, { catering_id: catId, catering_name: catName });
+            }
+          }
+
+          events.push({
+            event_id: fileEventId,
+            event_name: evName,
+            event_date: evDate,
+            catering_id: catId,
+            catering_name: catName,
+            event_deleted: isDeleted,
+            review_count: payload.reviews.length,
+            reviews_r2_path: key,
+          });
+
+          for (const r of payload.reviews) {
+            const rating = Number(r.rating);
+            if (rating >= 1 && rating <= 5) {
+              counts[rating] += 1;
+              sum += rating;
+            }
+            allReviews.push({
+              id: r.id,
+              event_id: fileEventId,
+              event_name: evName,
+              event_date: evDate,
+              event_deleted: isDeleted,
+              catering_id: catId,
+              catering_name: catName,
+              customer_name: r.customer_name || "",
+              customer_phone: r.customer_phone || "",
+              rating: r.rating,
+              comment: r.comment || "",
+              created_at: r.created_at,
+              reviews_r2_path: key,
+            });
+          }
+        } catch (err) {
+          console.error("Failed reading R2 reviews file:", key, err);
+        }
+      }
+      if (!listed?.truncated || !listed?.cursor) break;
+      cursor = listed.cursor;
+    }
+  }
+
+  events.sort((a, b) => {
+    const dateCmp = String(b.event_date || "").localeCompare(String(a.event_date || ""));
+    return dateCmp !== 0 ? dateCmp : Number(b.event_id || 0) - Number(a.event_id || 0);
+  });
+
+  allReviews.sort((a, b) => {
+    const dateCmp = String(b.created_at || "").localeCompare(String(a.created_at || ""));
+    return dateCmp !== 0 ? dateCmp : Number(b.id || 0) - Number(a.id || 0);
+  });
+
+  const totalReviews = allReviews.length;
+  const averageRating = totalReviews > 0 ? Math.round((sum / totalReviews) * 100) / 100 : 0;
+
+  return jsonResponse(
+    {
+      reviews_source: "r2_json",
+      summary: {
+        total_files: totalFiles,
+        total_reviews: totalReviews,
+        average_rating: averageRating,
+        rating_counts: counts,
+      },
+      caterings: [...cateringsMap.values()],
+      events,
+      reviews: allReviews,
+    },
+    200,
+    corsHeaders
+  );
+}
+
 async function handleGetReviews(eventId, env, corsHeaders) {
   if (!eventId) return jsonResponse({ error: "Invalid event ID." }, 400, corsHeaders);
 
-  const event = await env.DB.prepare("SELECT id, name, event_date FROM events WHERE id = ?")
+  const event = await env.DB.prepare(
+    `SELECT e.id, e.name, e.event_date, e.catering_id, c.catering_name
+     FROM events e
+     LEFT JOIN caterings c ON c.id = e.catering_id
+     WHERE e.id = ?`
+  )
     .bind(eventId)
     .first();
-  if (!event) return jsonResponse({ error: "Event not found." }, 404, corsHeaders);
 
+  // Read directly from R2 (works even if the event has been deleted from D1!)
   const stored = await readEventReviewsFromR2(env, eventId);
+  if (!event && !stored) {
+    return jsonResponse({ error: "Event not found." }, 404, corsHeaders);
+  }
+
   const payload = stored?.payload || {
     summary: { total_reviews: 0, average_rating: 0, rating_counts: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 } },
     reviews: [],
   };
 
+  const eventOut = event || {
+    id: eventId,
+    name: payload.event_name || `Event #${eventId}`,
+    event_date: payload.event_date || "",
+    catering_id: payload.catering_id || null,
+    catering_name: payload.catering_name || "",
+    event_deleted: true,
+  };
+
   return jsonResponse(
     {
-      event,
-      reviews_source: stored?.source || "r2_json",
+      event: eventOut,
+      reviews_source: "r2_json",
       reviews_r2_path: stored?.r2_path || getEventReviewsR2Key(eventId),
       summary: payload.summary,
       reviews: payload.reviews,
@@ -2266,106 +2463,47 @@ function detectCustomReviewHook(html) {
   }
   return {
     has_custom_hook: false,
-    mode: "auto_linked",
-    injected_section: Boolean(html),
-    message: "No review box found — Grownotix automatically added & linked the review section.",
+    mode: "side_drawer",
+    injected_section: false,
+    message: "No review box found — Grownotix added a bottom-right Review floating button that opens the private review panel.",
   };
 }
 
 function injectAutoReviewSection(html) {
   if (!html || typeof html !== "string") return html;
+  // Lightweight bottom-right floating Review button + slide-over drawer preview for Admin Panel iframe
+  // (No inline review form is injected onto the menu itself.)
   const snippet = `
-<!-- Grownotix Auto-Linked Private Review Section -->
-<section id="gx-auto-review-section" style="max-width:560px;margin:28px auto 36px;padding:20px;border-radius:16px;background:#E6F7F2;border:1px solid #C6EFE0;color:#0B192C;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;box-sizing:border-box;">
-  <div style="margin-bottom:12px;">
-    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;color:#10B981;text-transform:uppercase;">Private Guest Feedback</div>
-    <h3 style="margin:2px 0 0;font-size:20px;font-weight:700;color:#0B192C;">Rate This Event</h3>
-    <p style="margin:4px 0 0;font-size:12.5px;color:#4A5A6E;">Your feedback is sent privately to the catering team.</p>
+<!-- Grownotix Floating Review Button Preview -->
+<button type="button" id="gx-prev-fab" aria-label="Open Review" style="position:fixed;right:20px;bottom:20px;z-index:2147483000;display:inline-flex;align-items:center;gap:8px;padding:12px 20px;border:none;border-radius:999px;background:#0B192C;color:#F8F9FA;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;font-weight:700;letter-spacing:0.02em;cursor:pointer;box-shadow:0 10px 26px rgba(11,25,44,0.34);">
+  <span style="color:#10B981;font-size:16px;line-height:1;">★</span>
+  <span>Review</span>
+</button>
+<div id="gx-prev-overlay" style="position:fixed;inset:0;z-index:2147483001;background:rgba(11,25,44,0.52);display:none;align-items:stretch;justify-content:flex-end;">
+  <div style="width:min(380px,100%);height:100%;overflow-y:auto;background:#F8F9FA;color:#0B192C;padding:22px 20px 28px;box-sizing:border-box;box-shadow:-8px 0 32px rgba(11,25,44,0.26);font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+      <div>
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;color:#10B981;text-transform:uppercase;">Preview Mode</div>
+        <h3 style="margin:2px 0 0;font-size:18px;font-weight:700;color:#0B192C;">Guest Review Panel</h3>
+      </div>
+      <button type="button" id="gx-prev-close" aria-label="Close" style="border:none;background:transparent;font-size:26px;line-height:1;color:#5f6963;cursor:pointer;padding:2px 8px;">&times;</button>
+    </div>
+    <p style="margin:0 0 14px;font-size:13px;color:#4A5A6E;line-height:1.5;">On the live QR page, guests only see the <strong>Review</strong> floating button at the bottom-right corner. Tapping it opens this private review panel.</p>
+    <div style="padding:14px;border-radius:12px;background:#E6F7F2;border:1px solid #C6EFE0;font-size:12.5px;color:#0B192C;">
+      Fields shown live: Your Name, Phone Number, Star Rating (1–5), Comment &amp; Submit button.
+    </div>
   </div>
-  <form id="gx-auto-form">
-    <div style="margin-bottom:10px;">
-      <label for="gx-auto-name" style="display:block;font-size:12.5px;font-weight:600;color:#0B192C;margin-bottom:4px;">Your Name</label>
-      <input id="gx-auto-name" type="text" maxlength="100" placeholder="Enter your name" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #C4D0DC;background:#fff;font:inherit;font-size:14px;color:#0B192C;" />
-    </div>
-    <div style="margin-bottom:12px;">
-      <label for="gx-auto-phone" style="display:block;font-size:12.5px;font-weight:600;color:#0B192C;margin-bottom:4px;">Phone Number</label>
-      <input id="gx-auto-phone" type="tel" maxlength="32" placeholder="Enter your phone number" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #C4D0DC;background:#fff;font:inherit;font-size:14px;color:#0B192C;" />
-    </div>
-    <div style="margin-bottom:6px;font-size:12.5px;font-weight:600;color:#0B192C;">Your Rating *</div>
-    <div id="gx-auto-stars" style="display:flex;gap:8px;margin-bottom:12px;" role="radiogroup" aria-label="Star rating">
-      <button type="button" data-star="1" aria-label="1 star" style="border:1px solid #C4D0DC;background:#fff;border-radius:10px;width:44px;height:44px;font-size:24px;color:#C4D0DC;cursor:pointer;">★</button>
-      <button type="button" data-star="2" aria-label="2 stars" style="border:1px solid #C4D0DC;background:#fff;border-radius:10px;width:44px;height:44px;font-size:24px;color:#C4D0DC;cursor:pointer;">★</button>
-      <button type="button" data-star="3" aria-label="3 stars" style="border:1px solid #C4D0DC;background:#fff;border-radius:10px;width:44px;height:44px;font-size:24px;color:#C4D0DC;cursor:pointer;">★</button>
-      <button type="button" data-star="4" aria-label="4 stars" style="border:1px solid #C4D0DC;background:#fff;border-radius:10px;width:44px;height:44px;font-size:24px;color:#C4D0DC;cursor:pointer;">★</button>
-      <button type="button" data-star="5" aria-label="5 stars" style="border:1px solid #C4D0DC;background:#fff;border-radius:10px;width:44px;height:44px;font-size:24px;color:#C4D0DC;cursor:pointer;">★</button>
-    </div>
-    <textarea id="gx-auto-comment" rows="3" maxlength="1000" placeholder="Share your feedback (optional)..." style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #C4D0DC;background:#fff;font:inherit;font-size:14px;color:#0B192C;resize:vertical;"></textarea>
-    <button type="submit" id="gx-auto-submit" style="margin-top:10px;width:100%;padding:12px 16px;border:none;border-radius:10px;background:#10B981;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">Submit Review</button>
-    <div id="gx-auto-msg" style="margin-top:8px;font-size:13px;font-weight:600;"></div>
-  </form>
-</section>
+</div>
 <script>
 (function () {
-  var rating = 0;
-  var starBtns = document.querySelectorAll('#gx-auto-stars button');
-  var form = document.getElementById('gx-auto-form');
-  var nameEl = document.getElementById('gx-auto-name');
-  var phoneEl = document.getElementById('gx-auto-phone');
-  var commentEl = document.getElementById('gx-auto-comment');
-  var submitBtn = document.getElementById('gx-auto-submit');
-  var msgEl = document.getElementById('gx-auto-msg');
-  starBtns.forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      rating = Number(btn.getAttribute('data-star'));
-      starBtns.forEach(function (b) {
-        var active = Number(b.getAttribute('data-star')) <= rating;
-        b.style.color = active ? '#F59E0B' : '#C4D0DC';
-        b.style.borderColor = active ? '#F59E0B' : '#C4D0DC';
-      });
-    });
-  });
-  if (form) {
-    form.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var cname = (nameEl.value || '').trim();
-      var cphone = (phoneEl.value || '').trim();
-      if (rating < 1 || rating > 5) {
-        msgEl.style.color = '#b42318';
-        msgEl.textContent = 'Please tap a star rating (1 to 5).';
-        return;
-      }
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Submitting...';
-      msgEl.textContent = '';
-      window.parent.postMessage({
-        type: 'GROWNOTIX_REVIEW',
-        customer_name: cname,
-        customer_phone: cphone,
-        rating: rating,
-        comment: (commentEl.value || '').trim()
-      }, '*');
-    });
+  var fab = document.getElementById('gx-prev-fab');
+  var ov = document.getElementById('gx-prev-overlay');
+  var cl = document.getElementById('gx-prev-close');
+  if (fab && ov) {
+    fab.addEventListener('click', function () { ov.style.display = 'flex'; });
+    cl.addEventListener('click', function () { ov.style.display = 'none'; });
+    ov.addEventListener('click', function (e) { if (e.target === ov) ov.style.display = 'none'; });
   }
-  window.addEventListener('message', function (ev) {
-    var d = ev && ev.data;
-    if (!d || typeof d !== 'object') return;
-    if (d.type === 'GROWNOTIX_REVIEW_RESULT') {
-      submitBtn.disabled = false;
-      submitBtn.textContent = 'Submit Review';
-      if (d.ok) {
-        rating = 0;
-        nameEl.value = '';
-        phoneEl.value = '';
-        commentEl.value = '';
-        starBtns.forEach(function (b) { b.style.color = '#C4D0DC'; b.style.borderColor = '#C4D0DC'; });
-        msgEl.style.color = '#059669';
-        msgEl.textContent = 'Thank you! Your review has been sent privately.';
-      } else {
-        msgEl.style.color = '#b42318';
-        msgEl.textContent = d.error || 'Could not submit review.';
-      }
-    }
-  });
 })();
 </script>
 `;
@@ -2452,11 +2590,10 @@ async function handleGuestQrPage(qrId, env) {
         const rawPreviewHtml = await buildSafePreviewHtml(zipBytes, validation.entries);
         if (rawPreviewHtml) {
           const reviewLink = detectCustomReviewHook(rawPreviewHtml);
-          const guestHtml = reviewLink.has_custom_hook
-            ? rawPreviewHtml
-            : injectAutoReviewSection(rawPreviewHtml);
+          // Keep the designer's custom menu clean — do NOT inject an inline review form onto the menu.
+          // Live guest reviews open exclusively from the right-side Review button & slide-over panel.
           return htmlResponse(
-            renderCustomTemplateGuestPage(qrId, event, guestHtml, reviewBundle, reviewLink),
+            renderCustomTemplateGuestPage(qrId, event, rawPreviewHtml, reviewBundle, reviewLink),
             200
           );
         }
@@ -2710,18 +2847,20 @@ function renderCustomTemplateGuestPage(qrId, event, templateHtml, reviewBundle, 
     html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #fff;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1b2420; }
     .gx-frame { width: 100%; height: 100%; border: none; display: block; }
-    .gx-fab { position: fixed; right: 18px; bottom: 18px; z-index: 30;
+    .gx-fab { position: fixed; right: 20px; bottom: 20px; z-index: 30;
       display: inline-flex; align-items: center; gap: 8px;
-      padding: 12px 18px; border-radius: 999px; border: none;
-      background: #0B192C; color: #F8F9FA; font-size: 14px; font-weight: 700; cursor: pointer;
-      box-shadow: 0 10px 26px rgba(11, 25, 44, 0.34); }
-    .gx-fab-star { color: #10B981; font-size: 16px; }
+      padding: 12px 20px; border-radius: 999px; border: none;
+      background: #0B192C; color: #F8F9FA; font-size: 14px; font-weight: 700;
+      letter-spacing: 0.02em; cursor: pointer;
+      box-shadow: 0 10px 26px rgba(11, 25, 44, 0.34); transition: transform 0.15s ease, background 0.15s ease; }
+    .gx-fab:hover { transform: translateY(-2px); background: #12263f; }
+    .gx-fab-star { color: #10B981; font-size: 16px; line-height: 1; }
     .gx-drawer-overlay { position: fixed; inset: 0; background: rgba(11, 25, 44, 0.56);
-      display: none; align-items: flex-end; justify-content: center; z-index: 50; }
+      display: none; align-items: stretch; justify-content: flex-end; z-index: 50; }
     .gx-drawer-overlay.open { display: flex; }
-    .gx-drawer { width: 100%; max-width: 520px; max-height: 86vh; overflow-y: auto;
-      background: #F8F9FA; border-radius: 20px 20px 0 0; padding: 20px 20px 28px;
-      box-shadow: 0 -10px 36px rgba(11, 25, 44, 0.24); }
+    .gx-drawer { width: min(400px, 100%); height: 100%; overflow-y: auto; box-sizing: border-box;
+      background: #F8F9FA; border-radius: 18px 0 0 18px; padding: 22px 20px 28px;
+      box-shadow: -10px 0 36px rgba(11, 25, 44, 0.28); }
     .gx-drawer-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
     .gx-drawer-title { margin: 0; font-size: 18px; font-weight: 700; color: #0B192C; }
     .gx-close { appearance: none; border: none; background: transparent; font-size: 26px; line-height: 1;
@@ -2738,10 +2877,9 @@ function renderCustomTemplateGuestPage(qrId, event, templateHtml, reviewBundle, 
     referrerpolicy="no-referrer"
   ></iframe>
 
-  ${showFloatingFab ? `<button type="button" id="gx-fab" class="gx-fab" aria-label="Rate this event and view reviews">
+  ${showFloatingFab ? `<button type="button" id="gx-fab" class="gx-fab" aria-label="Open review form">
     <span class="gx-fab-star">★</span>
-    <span id="gx-fab-badge">Rate</span>
-    <span>&middot; Reviews</span>
+    <span>Review</span>
   </button>` : ""}
 
   <div id="gx-drawer-overlay" class="gx-drawer-overlay" role="dialog" aria-modal="true" aria-label="Guest reviews">
@@ -3021,26 +3159,37 @@ async function handleSetCateringActiveEvent(cateringId, request, env, corsHeader
   if (parsed.data.event_id !== undefined && parsed.data.event_id !== null && parsed.data.event_id !== "") {
     eventId = parsePositiveInt(parsed.data.event_id);
     if (!eventId) return jsonResponse({ error: "Invalid event_id." }, 400, corsHeaders);
-    const ev = await env.DB.prepare("SELECT id FROM events WHERE id = ?").bind(eventId).first();
+    const ev = await env.DB.prepare("SELECT id, catering_id FROM events WHERE id = ?").bind(eventId).first();
     if (!ev) return jsonResponse({ error: "Event not found." }, 404, corsHeaders);
+    if (Number(ev.catering_id) !== Number(cateringId)) {
+      return jsonResponse(
+        {
+          error: `You can only assign events belonging to ${catering.catering_name}.`,
+        },
+        403,
+        corsHeaders
+      );
+    }
   }
 
   let qrId = catering.qr_id;
   if (!qrId) {
     qrId = generateQrId();
-    await env.DB.prepare("INSERT INTO qr_codes (qr_id, active_event_id) VALUES (?, ?)")
-      .bind(qrId, eventId)
+    await env.DB.prepare("INSERT INTO qr_codes (qr_id, catering_id, active_event_id) VALUES (?, ?, ?)")
+      .bind(qrId, cateringId, eventId)
       .run();
     await env.DB.prepare("UPDATE caterings SET qr_id = ?, updated_at = datetime('now') WHERE id = ?")
       .bind(qrId, cateringId)
       .run();
   } else {
     await env.DB.prepare(
-      `INSERT INTO qr_codes (qr_id, active_event_id)
-       VALUES (?, ?)
-       ON CONFLICT(qr_id) DO UPDATE SET active_event_id = excluded.active_event_id`
+      `INSERT INTO qr_codes (qr_id, catering_id, active_event_id)
+       VALUES (?, ?, ?)
+       ON CONFLICT(qr_id) DO UPDATE SET
+         active_event_id = excluded.active_event_id,
+         catering_id = COALESCE(qr_codes.catering_id, excluded.catering_id)`
     )
-      .bind(qrId, eventId)
+      .bind(qrId, cateringId, eventId)
       .run();
   }
 
@@ -3431,13 +3580,15 @@ async function handleCatererDashboard(cateringId, env, corsHeaders) {
     .bind(cateringId)
     .all();
 
-  // Read every event's reviews directly from its JSON file in Cloudflare R2
+  // Read every active event's reviews directly from its JSON file in Cloudflare R2
   const events = [];
+  const seenEventIds = new Set();
   const allReviewRows = [];
   const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   let sum = 0;
 
   for (const ev of rawEvents || []) {
+    seenEventIds.add(Number(ev.id));
     const stored = await readEventReviewsFromR2(env, ev.id);
     const payload = stored?.payload || {
       summary: { total_reviews: 0, average_rating: 0, rating_counts: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 } },
@@ -3449,6 +3600,7 @@ async function handleCatererDashboard(cateringId, env, corsHeaders) {
 
     events.push({
       ...ev,
+      is_deleted: false,
       review_count: evTotal,
       avg_rating: evAvg > 0 ? evAvg : null,
       reviews_r2_path: stored?.r2_path || getEventReviewsR2Key(ev.id),
@@ -3465,6 +3617,7 @@ async function handleCatererDashboard(cateringId, env, corsHeaders) {
         event_id: ev.id,
         event_name: ev.name,
         event_date: ev.event_date,
+        event_deleted: false,
         customer_name: r.customer_name || "",
         customer_phone: r.customer_phone || "",
         rating: r.rating,
@@ -3473,6 +3626,90 @@ async function handleCatererDashboard(cateringId, env, corsHeaders) {
       });
     }
   }
+
+  // Also include permanently archived reviews from deleted events stored in R2
+  let archivedEventsCount = 0;
+  if (env.UPLOADS && typeof env.UPLOADS.list === "function") {
+    try {
+      let cursor = undefined;
+      for (let page = 0; page < 20; page++) {
+        const listed = await env.UPLOADS.list({
+          prefix: "reviews/",
+          ...(cursor ? { cursor } : {}),
+        });
+        const objects = Array.isArray(listed?.objects) ? listed.objects : [];
+        for (const objMeta of objects) {
+          const key = String(objMeta?.key || "");
+          if (!/^reviews\/event-\d+\.json$/.test(key)) continue;
+          const idMatch = key.match(/^reviews\/event-(\d+)\.json$/);
+          const fileEventId = idMatch ? Number(idMatch[1]) : NaN;
+          if (!Number.isFinite(fileEventId) || seenEventIds.has(fileEventId)) continue;
+
+          try {
+            const obj = await env.UPLOADS.get(key);
+            if (!obj) continue;
+            const payload = await obj.json();
+            if (!payload || Number(payload.catering_id) !== Number(cateringId)) continue;
+
+            const evReviews = Array.isArray(payload.reviews) ? payload.reviews : [];
+            if (evReviews.length === 0) continue;
+
+            const evTotal = Number(payload.summary?.total_reviews) || evReviews.length;
+            const evAvg = evTotal > 0 ? Number(payload.summary?.average_rating) || 0 : 0;
+            const evName = payload.event_name || `Event #${fileEventId}`;
+            const evDate = payload.event_date || "";
+
+            seenEventIds.add(fileEventId);
+            archivedEventsCount += 1;
+
+            events.push({
+              id: fileEventId,
+              name: evName,
+              event_date: evDate,
+              notes: "",
+              is_active: 0,
+              is_deleted: true,
+              qr_id: null,
+              review_count: evTotal,
+              avg_rating: evAvg > 0 ? evAvg : null,
+              reviews_r2_path: key,
+            });
+
+            for (const r of evReviews) {
+              const rating = Number(r.rating);
+              if (rating >= 1 && rating <= 5) {
+                counts[rating] += 1;
+                sum += rating;
+              }
+              allReviewRows.push({
+                id: r.id,
+                event_id: fileEventId,
+                event_name: evName,
+                event_date: evDate,
+                event_deleted: true,
+                customer_name: r.customer_name || "",
+                customer_phone: r.customer_phone || "",
+                rating: r.rating,
+                comment: r.comment || "",
+                created_at: r.created_at,
+              });
+            }
+          } catch (err) {
+            console.error("Failed reading archived R2 review JSON:", key, err);
+          }
+        }
+        if (!listed?.truncated || !listed?.cursor) break;
+        cursor = listed.cursor;
+      }
+    } catch (err) {
+      console.error("Failed listing R2 reviews/ for caterer dashboard:", err);
+    }
+  }
+
+  events.sort((a, b) => {
+    const dateCmp = String(b.event_date || "").localeCompare(String(a.event_date || ""));
+    return dateCmp !== 0 ? dateCmp : Number(b.id || 0) - Number(a.id || 0);
+  });
 
   allReviewRows.sort((a, b) => {
     const dateCmp = String(b.created_at || "").localeCompare(String(a.created_at || ""));
@@ -3487,7 +3724,8 @@ async function handleCatererDashboard(cateringId, env, corsHeaders) {
       catering: attachCateringLogoUrl(cateringRow),
       reviews_source: "r2_json",
       summary: {
-        total_events: events.length,
+        total_events: events.length - archivedEventsCount,
+        archived_events: archivedEventsCount,
         total_reviews: totalReviews,
         average_rating: averageRating,
         rating_counts: counts,

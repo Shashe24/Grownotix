@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS events (
 -- 3. Permanent reusable QR codes mapped to an optional active event
 CREATE TABLE IF NOT EXISTS qr_codes (
   qr_id TEXT PRIMARY KEY,
+  catering_id INTEGER REFERENCES caterings(id) ON DELETE SET NULL,
   active_event_id INTEGER REFERENCES events(id) ON DELETE SET NULL,
   show_logo INTEGER NOT NULL DEFAULT 0 CHECK (show_logo IN (0, 1)),
   design_json TEXT,
@@ -68,6 +69,7 @@ CREATE TABLE IF NOT EXISTS custom_templates (
 
 -- Helpful indexes
 CREATE INDEX IF NOT EXISTS idx_events_date ON events(event_date DESC);
+CREATE INDEX IF NOT EXISTS idx_qr_codes_catering ON qr_codes(catering_id);
 CREATE INDEX IF NOT EXISTS idx_qr_codes_active_event ON qr_codes(active_event_id);
 CREATE INDEX IF NOT EXISTS idx_menus_event ON menus(event_id);
 CREATE INDEX IF NOT EXISTS idx_reviews_event ON reviews(event_id, created_at DESC);

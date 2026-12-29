@@ -415,10 +415,10 @@ window.MenuModule = (function () {
         reviewBadgeEl.classList.remove("hidden");
         reviewNoteEl.textContent = rl.message || "Connected to Grownotix D1, R2 JSON & email.";
       } else if (rl) {
-        reviewBadgeEl.textContent = "Auto-Linked Review Section";
+        reviewBadgeEl.textContent = "Side Review Button Linked";
         reviewBadgeEl.className = "badge badge-info";
         reviewBadgeEl.classList.remove("hidden");
-        reviewNoteEl.textContent = rl.message || "Review section added automatically.";
+        reviewNoteEl.textContent = rl.message || "Right-side Review button opens the private review panel.";
       } else {
         reviewBadgeEl.classList.add("hidden");
         reviewNoteEl.textContent = "";

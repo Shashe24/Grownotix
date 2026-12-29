@@ -84,6 +84,7 @@ Stores every QR code, which event it opens, its **own custom design**, and wheth
 | Column | Type | What it does |
 |---|---|---|
 | `qr_id` | TEXT | Unique short code used in `/qr/{qr_id}` (e.g. `qr-47wvngyn`) |
+| `catering_id` | INTEGER | Locks this QR code to its catering company (`caterings.id`) — even when unassigned, it can **only** be assigned to events from this same catering |
 | `active_event_id` | INTEGER | Which event (`events.id`) this QR opens (`NULL` if unassigned) |
 | `show_logo` | INTEGER | `1` = Show catering logo in center of **this** QR (uses 30% High Error Recovery), `0` = No logo |
 | `design_json` | TEXT | JSON storing **this QR's own** design: `bodyShape`, `eyeFrameShape`, `eyeBallShape`, `colorId`, `showFrame` |
@@ -195,7 +196,7 @@ Inside your R2 bucket **`grownotix-uploads`**, files are organized into **3 clea
 ```
 - **Where it's read:** The **Caterer Portal** and **Admin Reviews** tab read directly from these R2 JSON files.
 - **Privacy:** Guests **never** read this file — they only write to it via `POST /api/reviews`.
-- **Cleanup:** Deleting an event automatically deletes its `reviews/event-{id}.json` file from R2.
+- **Permanent archive:** Deleting an event removes it from D1 (so it no longer shows in the Admin Panel), **but keeps `reviews/event-{id}.json` permanently in R2** (marked with `"event_deleted": true`). The **Caterer Portal** also reads these archived R2 JSON files for that catering so owners never lose their review history.
 
 ---
 
@@ -213,5 +214,5 @@ Inside your R2 bucket **`grownotix-uploads`**, files are organized into **3 clea
 | **Customize One QR Design** | Updates `qr_codes.design_json` for that `qr_id` only | — |
 | **Toggle Catering Logo on One QR** | Updates `qr_codes.show_logo` (`0` or `1`) for that `qr_id` only | — |
 | **Guest Submits Review** | Inserts row in `reviews` (with optional name & phone) | Rewrites `reviews/event-{id}.json` |
-| **Delete Event** | Deletes event, its menu, reviews & template rows (unassigns QR) | Deletes its `.zip` and `reviews/event-{id}.json` |
+| **Delete Event** | Deletes event, its menu, reviews & template rows (unassigns QR, keeps QR locked to catering) | Deletes its `.zip` from `custom-templates/` (**keeps `reviews/event-{id}.json` permanently**) |
 | **Delete Catering** | Deletes catering row (keeps linked events, sets `events.catering_id = NULL`) | Deletes its logo from `catering-logos/` |

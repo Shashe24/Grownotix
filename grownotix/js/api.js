@@ -14,6 +14,7 @@ const STORAGE_KEYS = {
   username: "grownotix_admin_username",
   apiBaseUrl: "grownotix_admin_api_url",
   qrBaseUrl: "grownotix_admin_qr_base_url",
+  activeTab: "grownotix_admin_active_tab",
 };
 
 function getApiBaseUrl() {
@@ -61,6 +62,7 @@ function setAuthSession(token, username) {
 function clearAuthSession() {
   localStorage.removeItem(STORAGE_KEYS.token);
   localStorage.removeItem(STORAGE_KEYS.username);
+  sessionStorage.removeItem(STORAGE_KEYS.activeTab);
 }
 
 /**
@@ -183,11 +185,25 @@ window.AdminApp = {
   cateringProfile: null,
   activeTab: "catering",
 
+  validTabs: ["catering", "events", "menu", "qr", "reviews"],
+
+  getSavedTab() {
+    const hashTab = window.location.hash.replace(/^#/, "").trim().toLowerCase();
+    if (this.validTabs.includes(hashTab)) return hashTab;
+    const saved = sessionStorage.getItem(STORAGE_KEYS.activeTab) || "";
+    if (this.validTabs.includes(saved)) return saved;
+    return "catering";
+  },
+
   switchTab(tabName, options = {}) {
-    const validTabs = ["catering", "events", "menu", "qr", "reviews"];
-    if (!validTabs.includes(tabName)) return;
+    if (!this.validTabs.includes(tabName)) return;
 
     this.activeTab = tabName;
+    sessionStorage.setItem(STORAGE_KEYS.activeTab, tabName);
+    if (window.location.hash !== `#${tabName}`) {
+      history.replaceState(null, "", `#${tabName}`);
+    }
+
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const isMatch = btn.dataset.tab === tabName;
       btn.classList.toggle("active", isMatch);
@@ -200,10 +216,14 @@ window.AdminApp = {
     if (tabName === "menu" && window.MenuModule && options.eventId) {
       window.MenuModule.selectEvent(options.eventId);
     }
-    if (tabName === "reviews" && window.ReviewsModule && options.eventId) {
-      window.ReviewsModule.selectEvent(options.eventId);
+    if (tabName === "reviews" && window.ReviewsModule) {
+      if (options.eventId) {
+        window.ReviewsModule.selectEvent(options.eventId);
+      } else if (!options.skipRefresh) {
+        window.ReviewsModule.loadAll();
+      }
     }
-    if (tabName === "qr" && window.QrModule) {
+    if (tabName === "qr" && window.QrModule && !options.skipRefresh) {
       window.QrModule.refresh();
     }
   },
@@ -244,7 +264,6 @@ window.AdminApp = {
   syncEventDropdowns() {
     const selects = [
       { id: "menu-event-select", placeholder: "Select an event..." },
-      { id: "reviews-event-select", placeholder: "Select an event..." },
       { id: "new-qr-event", placeholder: "— Unassigned —" },
     ];
 

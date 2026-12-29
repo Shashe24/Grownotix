@@ -82,7 +82,7 @@
       headers.set("Content-Type", "application/json");
     }
 
-    const res = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
+    const res = await fetch(`${API_BASE_URL}${path}`, { cache: "no-store", ...options, headers });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && !options.skipLogout) {
       clearToken();
@@ -173,17 +173,20 @@
             <tbody>
               ${events
                 .map((ev) => {
-                  const statusBadge =
-                    Number(ev.is_active) === 1
+                  const statusBadge = ev.is_deleted
+                    ? `<span class="badge badge-inactive">Archived</span>`
+                    : Number(ev.is_active) === 1
                       ? `<span class="badge badge-active">Online</span>`
                       : `<span class="badge badge-inactive">Inactive</span>`;
-                  const qrUrl = ev.qr_id ? `${API_BASE_URL}/qr/${encodeURIComponent(ev.qr_id)}` : "";
-                  const qrCell = ev.qr_id
-                    ? `<div class="row-gap-sm wrap">
-                         <a class="btn btn-secondary btn-xs btn-link" href="${esc(qrUrl)}" target="_blank" rel="noopener">Open Live ↗</a>
-                         <button type="button" class="btn btn-ghost btn-xs" data-copy-url="${esc(qrUrl)}">Copy</button>
-                       </div>`
-                    : `<span class="help-text">No QR yet</span>`;
+                  const qrUrl = !ev.is_deleted && ev.qr_id ? `${API_BASE_URL}/qr/${encodeURIComponent(ev.qr_id)}` : "";
+                  const qrCell = ev.is_deleted
+                    ? `<span class="help-text">Deleted event</span>`
+                    : ev.qr_id
+                      ? `<div class="row-gap-sm wrap">
+                           <a class="btn btn-secondary btn-xs btn-link" href="${esc(qrUrl)}" target="_blank" rel="noopener">Open Live ↗</a>
+                           <button type="button" class="btn btn-ghost btn-xs" data-copy-url="${esc(qrUrl)}">Copy</button>
+                         </div>`
+                      : `<span class="help-text">No QR yet</span>`;
                   const revText =
                     Number(ev.review_count) > 0
                       ? `${Number(ev.avg_rating).toFixed(1)} ★ (${ev.review_count})`
@@ -228,7 +231,7 @@
     for (const ev of events) {
       const opt = document.createElement("option");
       opt.value = String(ev.id);
-      opt.textContent = `${ev.name} (${ev.event_date})`;
+      opt.textContent = `${ev.name} (${ev.event_date})${ev.is_deleted ? " — Archived" : ""}`;
       eventFilter.appendChild(opt);
     }
     if (prevEv !== "all" && events.some((e) => String(e.id) === prevEv)) {
@@ -294,7 +297,7 @@
           <div class="review-meta">
             <div>
               <span class="stars-display">${stars(r.rating)}</span>
-              <span class="badge badge-info" style="margin-left:8px;">${esc(r.event_name)}</span>
+              <span class="badge badge-info" style="margin-left:8px;">${esc(r.event_name)}${r.event_deleted ? " · Archived" : ""}</span>
               ${r.customer_name ? `<strong style="margin-left:8px;">${esc(r.customer_name)}</strong>` : ""}
               ${r.customer_phone ? `<span class="help-text" style="margin-left:6px;">${esc(r.customer_phone)}</span>` : ""}
             </div>
