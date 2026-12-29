@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "grownotix-admin",
+  "main": "grownotix-admin-worker.js",
+  "compatibility_date": "2026-12-17",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "grownotix",
+    "binding": "ASSETS"
+  }
+}

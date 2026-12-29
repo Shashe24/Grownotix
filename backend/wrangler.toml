@@ -1,0 +1,25 @@
+name = "grownotix-api"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# Plain (non-secret) configuration variables.
+# Production-only CORS: only allow your live Grownotix Admin Panel origin.
+# No trailing slash.
+[vars]
+ALLOWED_ORIGIN = "https://grownotix-admin.grownotix.workers.dev"
+
+# Cloudflare D1 Database binding.
+# Replace database_id with the ID printed by: wrangler d1 create grownotix_db
+[[d1_databases]]
+binding = "DB"
+database_name = "grownotix_db"
+database_id = "0411c006-deb6-4992-937e-ea171757aec2"
+
+# Cloudflare R2 Bucket binding (for custom template .zip uploads and images).
+[[r2_buckets]]
+binding = "UPLOADS"
+bucket_name = "grownotix-uploads"
+
+# IMPORTANT: Do NOT put secrets in this file!
+# Set your signing secret using Cloudflare Secrets instead:
+#   wrangler secret put AUTH_SECRET

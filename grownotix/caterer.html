@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Caterer Portal — Grownotix</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230B192C'/%3E%3Crect x='5' y='5' width='8' height='8' rx='1.5' stroke='%23F8F9FA' stroke-width='2' fill='none'/%3E%3Crect x='19' y='5' width='8' height='8' rx='1.5' stroke='%23F8F9FA' stroke-width='2' fill='none'/%3E%3Crect x='5' y='19' width='8' height='8' rx='1.5' stroke='%23F8F9FA' stroke-width='2' fill='none'/%3E%3Cpath d='M18 25l6-6m0 0h-4.5m4.5 0v4.5' stroke='%2310B981' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Montserrat:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/caterer.css" />
+</head>
+<body>
+  <!-- ==================== LOGIN VIEW ==================== -->
+  <main id="caterer-login-view" class="login-body">
+    <section class="login-card" aria-labelledby="caterer-login-title">
+      <div class="brand-mark">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="26" height="26" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="4" y="4" width="9" height="9" rx="1.8" stroke="#F8F9FA" stroke-width="2.4"/>
+            <rect x="7" y="7" width="3" height="3" rx="0.6" fill="#F8F9FA"/>
+            <rect x="19" y="4" width="9" height="9" rx="1.8" stroke="#F8F9FA" stroke-width="2.4"/>
+            <rect x="22" y="7" width="3" height="3" rx="0.6" fill="#F8F9FA"/>
+            <rect x="4" y="19" width="9" height="9" rx="1.8" stroke="#F8F9FA" stroke-width="2.4"/>
+            <rect x="7" y="22" width="3" height="3" rx="0.6" fill="#F8F9FA"/>
+            <path d="M18.5 26L26 18.5M26 18.5H20.5M26 18.5V24" stroke="#10B981" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <div>
+          <h1 id="caterer-login-title" class="login-title"><span class="bw-grow">Grow</span><span class="bw-notix">notix</span></h1>
+          <p class="brand-tagline">EVENTS &bull; MENU &bull; REVIEWS</p>
+          <p class="login-subtitle">Caterer Portal &middot; Events, QR links &amp; reviews</p>
+        </div>
+      </div>
+
+      <div id="caterer-login-error" class="alert alert-error hidden" role="alert"></div>
+
+      <form id="caterer-login-form" class="stack-md" novalidate>
+        <div class="field">
+          <label for="caterer-phone">Registered Phone Number</label>
+          <input
+            id="caterer-phone"
+            type="tel"
+            placeholder="Catering or owner phone number"
+            autocomplete="tel"
+            required
+          />
+        </div>
+
+        <div class="field">
+          <label for="caterer-email">Catering Email / Gmail ID</label>
+          <input
+            id="caterer-email"
+            type="email"
+            placeholder="you@gmail.com"
+            autocomplete="email"
+            required
+          />
+        </div>
+
+        <button type="submit" id="caterer-login-btn" class="btn btn-primary btn-block">
+          View My Catering &amp; Reviews
+        </button>
+      </form>
+
+      <div class="login-back">
+        <a href="index.html">&larr; Back to Grownotix</a>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== READ-ONLY DASHBOARD VIEW ==================== -->
+  <div id="caterer-dashboard-view" class="hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-inline">
+          <img id="cat-logo-img" class="topbar-logo hidden" alt="Catering logo" />
+          <span id="cat-logo-monogram" class="topbar-monogram" aria-hidden="true">G</span>
+          <div>
+            <div id="cat-header-name" class="topbar-name">Your Catering</div>
+            <div class="topbar-sub">Read-Only Portal &middot; Powered by Grownotix</div>
+          </div>
+        </div>
+        <button type="button" id="cat-logout-btn" class="btn btn-ghost btn-sm">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Stats -->
+      <section class="stats-grid">
+        <div class="stat-card">
+          <span class="stat-label">Total Events</span>
+          <strong class="stat-value" id="stat-cat-events">0</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Total Reviews</span>
+          <strong class="stat-value" id="stat-cat-reviews">0</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Average Rating</span>
+          <strong class="stat-value" id="stat-cat-avg">—</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Active Online Events</span>
+          <strong class="stat-value" id="stat-cat-live">0</strong>
+        </div>
+      </section>
+
+      <!-- Catering Info + Permanent QR -->
+      <section class="info-grid">
+        <div class="card">
+          <h3>Catering Details</h3>
+          <dl class="detail-list mt-md">
+            <div><dt>Catering Name</dt><dd id="info-cat-name">—</dd></div>
+            <div><dt>Catering Phone</dt><dd id="info-cat-phone">—</dd></div>
+            <div><dt>Catering Email</dt><dd id="info-cat-email">—</dd></div>
+            <div><dt>Owner Name</dt><dd id="info-owner-name">—</dd></div>
+            <div id="info-owner-phone-row"><dt>Owner Phone</dt><dd id="info-owner-phone">—</dd></div>
+          </dl>
+        </div>
+
+        <div class="card">
+          <h3>Event QR Links</h3>
+          <p class="help-text mt-sm">Every active event has its own separate QR code &amp; online link, so multiple events can stay live at the same time.</p>
+          <div class="qr-link-box mt-md">
+            <div class="qr-id-pill" id="cat-online-badge">0 events online</div>
+            <p class="help-text">Scroll down to <strong>Your Events</strong> to open or copy any event's live menu link.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Events Table -->
+      <section class="card mt-lg">
+        <div class="card-head">
+          <div>
+            <h3>Your Events</h3>
+            <p class="help-text">Click an event's Reviews button to filter guest feedback below.</p>
+          </div>
+        </div>
+        <div id="cat-events-container">
+          <div class="empty-state">Loading events...</div>
+        </div>
+      </section>
+
+      <!-- Reviews Viewer -->
+      <section class="card mt-lg" id="cat-reviews-section">
+        <div class="card-head">
+          <div>
+            <h3>Guest Reviews</h3>
+            <p class="help-text">Ratings and comments submitted via your QR menu.</p>
+          </div>
+          <div class="row-gap-sm wrap">
+            <select id="cat-reviews-event-filter" class="input-select" aria-label="Filter reviews by event">
+              <option value="all">All Events</option>
+            </select>
+            <select id="cat-reviews-rating-filter" class="input-select-sm" aria-label="Filter reviews by rating">
+              <option value="all">All Ratings</option>
+              <option value="5">5 Stars</option>
+              <option value="4">4 Stars</option>
+              <option value="3">3 Stars</option>
+              <option value="2">2 Stars</option>
+              <option value="1">1 Star</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="reviews-summary-grid mt-md">
+          <div class="reviews-avg-box">
+            <div class="reviews-avg-number" id="cat-avg-score">0.0</div>
+            <div class="stars-display" id="cat-avg-stars">☆☆☆☆☆</div>
+            <div class="help-text" id="cat-avg-count">0 reviews</div>
+          </div>
+          <div class="reviews-bars" id="cat-rating-bars"></div>
+        </div>
+
+        <div id="cat-reviews-list" class="mt-lg">
+          <div class="empty-state">No reviews yet.</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="js/caterer.js"></script>
+</body>
+</html>

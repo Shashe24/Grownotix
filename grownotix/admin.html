@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Panel — Grownotix</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230B192C'/%3E%3Crect x='5' y='5' width='8' height='8' rx='1.5' stroke='%23F8F9FA' stroke-width='2' fill='none'/%3E%3Crect x='19' y='5' width='8' height='8' rx='1.5' stroke='%23F8F9FA' stroke-width='2' fill='none'/%3E%3Crect x='5' y='19' width='8' height='8' rx='1.5' stroke='%23F8F9FA' stroke-width='2' fill='none'/%3E%3Cpath d='M18 25l6-6m0 0h-4.5m4.5 0v4.5' stroke='%2310B981' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Montserrat:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/admin.css" />
+</head>
+<body>
+  <header class="topbar no-print">
+    <div class="topbar-inner">
+      <div class="brand-inline">
+        <span class="brand-icon brand-icon-sm" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="4" y="4" width="9" height="9" rx="1.8" stroke="#F8F9FA" stroke-width="2.4"/>
+            <rect x="7" y="7" width="3" height="3" rx="0.6" fill="#F8F9FA"/>
+            <rect x="19" y="4" width="9" height="9" rx="1.8" stroke="#F8F9FA" stroke-width="2.4"/>
+            <rect x="22" y="7" width="3" height="3" rx="0.6" fill="#F8F9FA"/>
+            <rect x="4" y="19" width="9" height="9" rx="1.8" stroke="#F8F9FA" stroke-width="2.4"/>
+            <rect x="7" y="22" width="3" height="3" rx="0.6" fill="#F8F9FA"/>
+            <path d="M18.5 26L26 18.5M26 18.5H20.5M26 18.5V24" stroke="#10B981" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <div>
+          <div class="brand-name-row">
+            <span class="brand-name"><span class="bw-grow-light">Grow</span><span class="bw-notix">notix</span></span>
+            <span class="brand-phase">Admin Panel</span>
+            <span id="topbar-catering-name" class="catering-pill hidden"></span>
+          </div>
+          <div class="brand-tagline-light">EVENTS &bull; MENU &bull; REVIEWS</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span class="admin-pill">
+          <span class="status-dot"></span>
+          <span id="admin-username">Admin</span>
+        </span>
+        <button type="button" id="logout-btn" class="btn btn-ghost btn-sm">Sign Out</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tab-bar no-print" aria-label="Grownotix admin sections">
+    <div class="tab-bar-inner" role="tablist">
+      <button type="button" role="tab" class="tab-btn active" data-tab="catering" aria-selected="true">
+        Catering Details
+      </button>
+      <button type="button" role="tab" class="tab-btn" data-tab="events" aria-selected="false">
+        Events
+      </button>
+      <button type="button" role="tab" class="tab-btn" data-tab="menu" aria-selected="false">
+        Menu Builder
+      </button>
+      <button type="button" role="tab" class="tab-btn" data-tab="qr" aria-selected="false">
+        QR Codes
+      </button>
+      <button type="button" role="tab" class="tab-btn" data-tab="reviews" aria-selected="false">
+        Reviews
+      </button>
+    </div>
+  </nav>
+
+  <main class="container no-print">
+    <!-- ==================== TAB 0: CATERING DETAILS ==================== -->
+    <section id="tab-catering" class="tab-panel active" role="tabpanel">
+      <div class="panel-header">
+        <div>
+          <h2>Catering Details</h2>
+          <p class="panel-subtitle">Enter your catering business &amp; owner contact details, then continue to Events.</p>
+        </div>
+      </div>
+
+      <div class="card profile-card">
+        <div id="catering-profile-error" class="alert alert-error hidden" role="alert"></div>
+
+        <form id="catering-profile-form" class="stack-md" novalidate>
+          <input type="hidden" id="catering-form-id" />
+          <div class="profile-layout">
+            <div class="profile-grid">
+              <div class="field profile-field-full">
+                <label for="catering-name">Catering Name <span class="required">*</span></label>
+                <input
+                  id="catering-name"
+                  type="text"
+                  maxlength="140"
+                  placeholder="e.g., Royal Spice Catering"
+                  required
+                />
+              </div>
+
+              <div class="field">
+                <label for="catering-phone">Catering Phone Number <span class="required">*</span></label>
+                <input
+                  id="catering-phone"
+                  type="tel"
+                  maxlength="32"
+                  placeholder="e.g., +91 98765 43210"
+                  required
+                />
+              </div>
+
+              <div class="field">
+                <label for="catering-email">Catering Gmail / Email ID <span class="required">*</span></label>
+                <input
+                  id="catering-email"
+                  type="email"
+                  maxlength="160"
+                  placeholder="e.g., royalspicecatering@gmail.com"
+                  required
+                />
+              </div>
+
+              <div class="field">
+                <label for="owner-name">Owner Name <span class="required">*</span></label>
+                <input
+                  id="owner-name"
+                  type="text"
+                  maxlength="120"
+                  placeholder="e.g., Rajesh Sharma"
+                  required
+                />
+              </div>
+
+              <div class="field">
+                <label for="owner-phone">Owner Phone Number <span class="help-text">(optional)</span></label>
+                <input
+                  id="owner-phone"
+                  type="tel"
+                  maxlength="32"
+                  placeholder="e.g., +91 98765 00001"
+                />
+              </div>
+            </div>
+
+            <div class="field logo-side-panel">
+              <label for="catering-logo-input">Catering Logo <span class="help-text">(1080 &times; 1080 px &middot; optional)</span></label>
+              <div class="logo-upload-box logo-upload-vertical">
+                <div class="logo-preview-frame logo-preview-lg" id="catering-logo-preview-wrap">
+                  <img id="catering-logo-preview" class="logo-preview-img hidden" alt="Catering logo preview" />
+                  <span id="catering-logo-placeholder" class="logo-preview-placeholder">1080 &times; 1080</span>
+                </div>
+                <input id="catering-logo-input" type="file" accept="image/png,image/jpeg,image/webp" class="sr-only" />
+                <div class="row-gap-sm wrap logo-btn-row">
+                  <button type="button" id="catering-logo-choose-btn" class="btn btn-secondary btn-sm">
+                    Upload Logo
+                  </button>
+                  <button type="button" id="catering-logo-remove-btn" class="btn btn-danger btn-sm hidden">
+                    Remove Logo
+                  </button>
+                </div>
+                <p id="catering-logo-status" class="help-text logo-status-center">
+                  Exactly <strong>1080 &times; 1080 px</strong> &middot; PNG, JPG, or WebP (max 5 MB).
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="profile-actions">
+            <span id="catering-profile-status" class="help-text"></span>
+            <div class="row-gap-sm wrap">
+              <button type="button" id="catering-cancel-edit-btn" class="btn btn-ghost hidden">
+                Cancel Edit
+              </button>
+              <button type="button" id="catering-skip-btn" class="btn btn-secondary hidden">
+                Go to Events &rarr;
+              </button>
+              <button type="submit" id="catering-save-btn" class="btn btn-primary">
+                Save &amp; Continue to Events &rarr;
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <div class="card mt-lg">
+        <div class="card-header-row">
+          <div>
+            <div class="heading-with-count">
+              <h3>Your Caterings</h3>
+              <span id="caterings-count-badge" class="badge badge-info">0 Total</span>
+            </div>
+            <p class="panel-subtitle">Each catering can be linked to multiple events.</p>
+          </div>
+          <input
+            type="search"
+            id="caterings-search"
+            class="input-search"
+            placeholder="Search by catering name, email, phone, or owner..."
+          />
+        </div>
+        <div id="caterings-list-container">
+          <div class="empty-state">Loading caterings...</div>
+        </div>
+        <div id="caterings-pagination" class="pagination-bar hidden" aria-label="Caterings pagination"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 1: EVENTS ==================== -->
+    <section id="tab-events" class="tab-panel" role="tabpanel">
+      <div class="panel-header">
+        <div>
+          <h2>Events</h2>
+          <p class="panel-subtitle">Create catering events and manage active status, menus, and QR assignments.</p>
+        </div>
+        <button type="button" id="new-event-btn" class="btn btn-primary">+ New Event</button>
+      </div>
+
+      <div class="stats-grid" id="events-stats">
+        <div class="stat-card">
+          <span class="stat-label">Total Events</span>
+          <strong class="stat-value" id="stat-total-events">0</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Active Events</span>
+          <strong class="stat-value" id="stat-active-events">0</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Assigned QR Codes</span>
+          <strong class="stat-value" id="stat-assigned-qrs">0</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Total Reviews</span>
+          <strong class="stat-value" id="stat-total-reviews">0</strong>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <input
+            type="search"
+            id="events-search"
+            class="input-search"
+            placeholder="Search events by name, date, or venue..."
+          />
+          <div class="row-gap-sm wrap">
+            <select id="events-filter-catering" class="input-select-sm" aria-label="Filter by catering">
+              <option value="all">All Caterings</option>
+            </select>
+            <select id="events-filter-status" class="input-select-sm" aria-label="Filter by status">
+              <option value="all">All Statuses</option>
+              <option value="active">Active Only</option>
+              <option value="inactive">Inactive Only</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="events-list-container">
+          <div class="empty-state">Loading events...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: MENU BUILDER ==================== -->
+    <section id="tab-menu" class="tab-panel" role="tabpanel">
+      <div class="panel-header">
+        <div>
+          <h2>Menu Builder</h2>
+          <p class="panel-subtitle">Build structured menu sections and items saved as JSON in D1, or upload a custom .zip design.</p>
+        </div>
+        <div class="row-gap-sm wrap">
+          <select id="menu-event-select" class="input-select" aria-label="Select event for menu">
+            <option value="">Select an event...</option>
+          </select>
+          <button type="button" id="add-section-btn" class="btn btn-secondary" disabled>+ Add Section</button>
+          <button type="button" id="save-menu-btn" class="btn btn-primary" disabled>Save Menu</button>
+        </div>
+      </div>
+
+      <div id="menu-dirty-banner" class="alert alert-warning hidden">
+        You have unsaved menu changes. Click <strong>Save Menu</strong> to persist them.
+      </div>
+
+      <div id="menu-live-link-banner" class="live-link-banner hidden"></div>
+
+      <div id="menu-builder-content" class="card">
+        <div class="empty-state">Select an event above to build or edit its menu.</div>
+      </div>
+
+      <!-- Custom Design (.zip) Upload & Sandboxed Preview -->
+      <div id="custom-design-card" class="card mt-lg">
+        <div class="card-header-row">
+          <div>
+            <h3>Custom Design Template (.zip)</h3>
+            <p class="panel-subtitle">
+              Optional: upload a .zip containing HTML, CSS, JS, and images. Dangerous file types and path traversal are blocked automatically.
+            </p>
+          </div>
+          <span id="custom-design-badge" class="badge badge-muted">No template uploaded</span>
+        </div>
+
+        <div id="custom-design-disabled" class="empty-state empty-state-compact">
+          Select an event above to upload or preview a custom .zip template.
+        </div>
+
+        <div id="custom-design-controls" class="hidden">
+          <div id="zip-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Choose a zip file to upload">
+            <input type="file" id="zip-file-input" accept=".zip,application/zip" class="sr-only" />
+            <p class="dropzone-title">Drag &amp; drop a <code>.zip</code> file here, or click to browse</p>
+            <p class="help-text">Max 15 MB &middot; Allowed: .html, .css, .js, .json, images, fonts (.exe, .php, ../ blocked)</p>
+          </div>
+
+          <div class="row-gap-sm mt-sm wrap align-center">
+            <span id="zip-selected-name" class="help-text">No file selected</span>
+            <button type="button" id="zip-upload-btn" class="btn btn-primary btn-sm" disabled>
+              Upload &amp; Validate ZIP
+            </button>
+            <span id="zip-upload-status" class="help-text"></span>
+          </div>
+
+          <details class="review-hook-guide mt-sm">
+            <summary>Optional: Designer Review Code (if building your own review box)</summary>
+            <p class="help-text mt-sm">
+              If a designer forgets this code, Grownotix automatically adds &amp; links a review section for you.
+              If they want their own matching review box inside the <code>.zip</code>, send them this snippet:
+            </p>
+            <pre id="designer-review-snippet" class="code-snippet">window.parent.postMessage({
+  type: "GROWNOTIX_REVIEW",
+  customer_name: "Ravi Kumar",  // optional
+  customer_phone: "9876543210", // optional
+  rating: 5,                    // required: 1 to 5
+  comment: "Great!"             // optional text
+}, "*");</pre>
+            <button type="button" id="copy-review-snippet-btn" class="btn btn-secondary btn-xs mt-sm">
+              Copy Code
+            </button>
+          </details>
+
+          <div id="custom-template-meta" class="mt-md hidden">
+            <div class="meta-bar align-center">
+              <div>
+                <strong>Stored in R2:</strong> <code id="template-r2-path"></code>
+                <div class="help-text" id="template-uploaded-at"></div>
+                <div class="review-link-status mt-sm">
+                  <span id="template-review-badge" class="badge badge-info hidden"></span>
+                  <span id="template-review-note" class="help-text"></span>
+                </div>
+              </div>
+              <button type="button" id="zip-delete-btn" class="btn btn-danger btn-sm">
+                Delete ZIP
+              </button>
+            </div>
+
+            <div class="preview-split mt-md">
+              <div class="preview-files-col">
+                <h4 class="mini-heading">Validated Files</h4>
+                <ul id="template-files-list" class="file-list"></ul>
+              </div>
+              <div class="preview-frame-col">
+                <div class="preview-frame-header">
+                  <h4 class="mini-heading">Sandboxed Preview</h4>
+                  <span class="badge badge-info">sandbox="allow-scripts"</span>
+                </div>
+                <div id="template-preview-empty" class="empty-state empty-state-compact hidden">
+                  No <code>index.html</code> found in this archive to preview.
+                </div>
+                <iframe
+                  id="template-preview-iframe"
+                  class="preview-iframe"
+                  title="Grownotix custom template sandboxed preview"
+                  sandbox="allow-scripts"
+                  referrerpolicy="no-referrer"
+                ></iframe>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: QR CODES ==================== -->
+    <section id="tab-qr" class="tab-panel" role="tabpanel">
+      <div class="panel-header">
+        <div>
+          <h2>QR Codes</h2>
+          <p class="panel-subtitle">
+            Every event has its own unique QR code &amp; custom design. Click <strong>Customize</strong> on any QR card to edit only that QR on the right.
+          </p>
+        </div>
+      </div>
+
+      <div class="qr-workspace">
+        <!-- LEFT SIDE: Search, Filter & QR Cards -->
+        <div class="qr-list-col">
+          <div class="card mb-lg">
+            <div class="toolbar toolbar-tight">
+              <input
+                type="search"
+                id="qr-search"
+                class="input-search"
+                placeholder="Search by event name, catering name, or QR ID..."
+              />
+              <select id="qr-filter-catering" class="input-select-sm" aria-label="Filter QR codes by catering">
+                <option value="all">All Caterings</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="qr-grid" class="qr-grid">
+            <div class="empty-state">Loading QR codes...</div>
+          </div>
+
+          <div id="qr-pagination" class="pagination-bar card mt-lg hidden" aria-label="QR codes pagination"></div>
+        </div>
+
+        <!-- RIGHT SIDE: Sticky Per-QR Design Customizer -->
+        <aside class="qr-designer-col" aria-label="Customize selected QR code design">
+          <div class="card qr-designer-card">
+            <div class="qr-designer-head">
+              <div>
+                <h3 class="qr-designer-title">Customize QR Design</h3>
+                <p id="qr-selected-label" class="help-text">Select a QR card to customize</p>
+              </div>
+              <button type="button" id="qr-style-reset-btn" class="btn btn-secondary btn-xs" disabled>
+                Reset This QR
+              </button>
+            </div>
+
+            <div id="qr-designer-preview-box" class="qr-designer-preview-box">
+              <canvas id="qr-designer-preview-canvas" aria-label="Selected QR live preview"></canvas>
+              <div id="qr-active-style-name" class="qr-designer-summary help-text">—</div>
+            </div>
+
+            <div id="qr-designer-controls" class="qr-style-section">
+              <div class="qr-customizer-group">
+                <div class="qr-group-title">Body Shape <span class="help-text">(20)</span></div>
+                <div id="qr-body-picker" class="qr-shape-grid qr-shape-grid-side" role="radiogroup" aria-label="QR body shape"></div>
+              </div>
+
+              <div class="qr-customizer-group">
+                <div class="qr-group-title">Eye Frame Shape <span class="help-text">(15)</span></div>
+                <div id="qr-eye-frame-picker" class="qr-shape-grid qr-shape-grid-side" role="radiogroup" aria-label="QR eye frame shape"></div>
+              </div>
+
+              <div class="qr-customizer-group">
+                <div class="qr-group-title">Eye Ball Shape <span class="help-text">(18)</span></div>
+                <div id="qr-eye-ball-picker" class="qr-shape-grid qr-shape-grid-side" role="radiogroup" aria-label="QR eye ball shape"></div>
+              </div>
+
+              <div class="qr-customizer-group qr-customizer-bottom">
+                <div class="qr-color-block">
+                  <div class="qr-group-title">Color Theme <span class="help-text">(12)</span></div>
+                  <div id="qr-color-picker" class="qr-color-grid" role="radiogroup" aria-label="QR color theme"></div>
+                </div>
+                <div class="qr-toggles-row">
+                  <label class="qr-frame-toggle" for="qr-frame-toggle">
+                    <input type="checkbox" id="qr-frame-toggle" />
+                    <span>Add <strong>SCAN MENU</strong> bottom frame</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: REVIEWS ==================== -->
+    <section id="tab-reviews" class="tab-panel" role="tabpanel">
+      <div class="panel-header">
+        <div>
+          <h2>Reviews</h2>
+          <p class="panel-subtitle">View guest ratings and comments collected for each event. (Guest submission UI comes in Phase 2.)</p>
+        </div>
+        <div class="row-gap-sm wrap">
+          <select id="reviews-event-select" class="input-select" aria-label="Select event for reviews">
+            <option value="">Select an event...</option>
+          </select>
+          <select id="reviews-rating-filter" class="input-select-sm" aria-label="Filter by star rating">
+            <option value="all">All Ratings</option>
+            <option value="5">5 Stars</option>
+            <option value="4">4 Stars</option>
+            <option value="3">3 Stars</option>
+            <option value="2">2 Stars</option>
+            <option value="1">1 Star</option>
+          </select>
+          <button type="button" id="refresh-reviews-btn" class="btn btn-secondary" disabled>Refresh</button>
+        </div>
+      </div>
+
+      <div id="reviews-summary-card" class="card mb-lg hidden">
+        <div class="reviews-summary-grid">
+          <div class="reviews-avg-box">
+            <div class="reviews-avg-number" id="reviews-avg-score">0.0</div>
+            <div class="stars-display stars-lg" id="reviews-avg-stars" aria-label="Average star rating"></div>
+            <div class="help-text" id="reviews-total-count">0 reviews</div>
+          </div>
+          <div class="reviews-bars" id="reviews-bars"></div>
+        </div>
+      </div>
+
+      <div id="reviews-list-container" class="card">
+        <div class="empty-state">Select an event above to view its reviews.</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== EVENT CREATE/EDIT MODAL ==================== -->
+  <div id="event-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="event-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="event-modal-title">New Event</h3>
+        <button type="button" id="event-modal-close" class="icon-btn" aria-label="Close modal">&times;</button>
+      </div>
+      <form id="event-form" class="stack-md">
+        <input type="hidden" id="event-form-id" />
+        <div class="field">
+          <label for="event-catering">Catering Name</label>
+          <select id="event-catering">
+            <option value="">— No catering linked —</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="event-name">Event Name <span class="required">*</span></label>
+          <input id="event-name" type="text" placeholder="e.g., Sharma Wedding Reception" maxlength="120" required />
+        </div>
+        <div class="field">
+          <label for="event-date">Event Date <span class="required">*</span></label>
+          <input id="event-date" type="date" required />
+        </div>
+        <div class="field">
+          <label for="event-notes">Venue / Notes</label>
+          <textarea id="event-notes" rows="3" maxlength="2000" placeholder="Grand Ballroom, 250 guests, vegetarian focus..."></textarea>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="event-active" checked />
+          <span>Active event (ready for QR code assignment)</span>
+        </label>
+        <div class="modal-footer">
+          <button type="button" id="event-cancel-btn" class="btn btn-ghost">Cancel</button>
+          <button type="submit" id="event-save-btn" class="btn btn-primary">Save Event</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== PRINTABLE QR TABLE TENT ==================== -->
+  <section id="print-qr-sheet" class="print-only" aria-hidden="true">
+    <div class="print-card">
+      <p class="print-brand">GROWNOTIX</p>
+      <p class="print-kicker">SCAN FOR TODAY'S MENU</p>
+      <img id="print-qr-img" src="" alt="Printable Grownotix QR Code" class="print-qr-image" />
+      <h2 id="print-qr-title" class="print-event-title"></h2>
+      <p id="print-qr-url" class="print-url"></p>
+      <p id="print-qr-id" class="print-id"></p>
+      <p class="print-footer">Powered by Grownotix</p>
+    </div>
+  </section>
+
+  <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
+
+  <script src="js/api.js"></script>
+  <script src="js/catering.js"></script>
+  <script src="js/events.js"></script>
+  <script src="js/menu.js"></script>
+  <script src="js/qr.js"></script>
+  <script src="js/reviews.js"></script>
+  <script src="js/admin.js"></script>
+</body>
+</html>

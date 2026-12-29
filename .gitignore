@@ -1,0 +1,23 @@
+# Cloudflare / Wrangler local cache & state
+.wrangler/
+**/.wrangler/
+.dev.vars
+**/.dev.vars
+
+# Dependencies & logs
+node_modules/
+**/node_modules/
+*.log
+
+# Secrets & environment files
+.env
+.env.*
+seed_admin.sql
+
+# Local test assets / personal files
+WhatsApp Image *.jpeg
+*.zip
+
+# OS junk
+.DS_Store
+Thumbs.db
