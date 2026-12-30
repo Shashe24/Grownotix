@@ -65,9 +65,43 @@ function clearAuthSession() {
   sessionStorage.removeItem(STORAGE_KEYS.activeTab);
 }
 
+let gxActiveRequests = 0;
+
+function ensureProgressBar() {
+  let bar = document.getElementById("gx-progress-bar");
+  if (!bar && document.body) {
+    bar = document.createElement("div");
+    bar.id = "gx-progress-bar";
+    bar.setAttribute("role", "progressbar");
+    bar.setAttribute("aria-label", "Loading data");
+    document.body.appendChild(bar);
+  }
+  return bar;
+}
+
+function beginGlobalLoader() {
+  gxActiveRequests += 1;
+  const bar = ensureProgressBar();
+  if (bar) bar.classList.add("active");
+}
+
+function endGlobalLoader() {
+  gxActiveRequests = Math.max(0, gxActiveRequests - 1);
+  if (gxActiveRequests === 0) {
+    const bar = document.getElementById("gx-progress-bar");
+    if (bar) bar.classList.remove("active");
+  }
+}
+
+function renderLoaderHtml(message = "Loading...", inline = false) {
+  const safeMsg = escapeHtml(message);
+  return `<div class="gx-loader${inline ? " gx-loader-inline" : ""}" role="status" aria-live="polite"><span class="gx-spinner" aria-hidden="true"></span><span>${safeMsg}</span></div>`;
+}
+
 /**
  * Authenticated fetch wrapper against the Cloudflare Worker API.
- * Automatically adds Bearer token, parses JSON responses, and handles 401 expiry.
+ * Automatically adds Bearer token, shows global D1/R2 progress bar,
+ * parses JSON responses, and handles 401 expiry.
  */
 async function apiFetch(path, options = {}) {
   const baseUrl = getApiBaseUrl();
@@ -87,43 +121,48 @@ async function apiFetch(path, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const maxAttempts = method === "GET" ? 3 : 1;
   let response;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      response = await fetch(url, { cache: "no-store", ...options, headers });
-      break;
-    } catch {
-      if (attempt === maxAttempts) {
-        throw new Error(
-          `Could not reach the API at ${baseUrl}. Check your Worker URL, internet connection, and CORS setting.`
-        );
+  beginGlobalLoader();
+  try {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        response = await fetch(url, { cache: "no-store", ...options, headers });
+        break;
+      } catch {
+        if (attempt === maxAttempts) {
+          throw new Error(
+            `Could not reach the API at ${baseUrl}. Check your Worker URL, internet connection, and CORS setting.`
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
       }
-      await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
     }
-  }
 
-  let data = null;
-  const contentType = response.headers.get("Content-Type") || "";
-  if (contentType.includes("application/json")) {
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
+    let data = null;
+    const contentType = response.headers.get("Content-Type") || "";
+    if (contentType.includes("application/json")) {
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
     }
-  }
 
-  if (response.status === 401 && !options.skipAuthRedirect) {
-    clearAuthSession();
-    if (!window.location.pathname.endsWith("login.html")) {
-      window.location.replace("login.html");
+    if (response.status === 401 && !options.skipAuthRedirect) {
+      clearAuthSession();
+      if (!window.location.pathname.endsWith("login.html")) {
+        window.location.replace("login.html");
+      }
+      throw new Error((data && data.error) || "Session expired. Please sign in again.");
     }
-    throw new Error((data && data.error) || "Session expired. Please sign in again.");
-  }
 
-  if (!response.ok) {
-    throw new Error((data && data.error) || `Request failed (${response.status})`);
-  }
+    if (!response.ok) {
+      throw new Error((data && data.error) || `Request failed (${response.status})`);
+    }
 
-  return data;
+    return data;
+  } finally {
+    endGlobalLoader();
+  }
 }
 
 /** Escape untrusted text before inserting into HTML strings (prevents XSS). */
@@ -185,7 +224,7 @@ window.AdminApp = {
   cateringProfile: null,
   activeTab: "catering",
 
-  validTabs: ["catering", "events", "menu", "qr", "reviews"],
+  validTabs: ["catering", "events", "analytics"],
 
   getSavedTab() {
     const hashTab = window.location.hash.replace(/^#/, "").trim().toLowerCase();
@@ -213,18 +252,11 @@ window.AdminApp = {
       panel.classList.toggle("active", panel.id === `tab-${tabName}`);
     });
 
-    if (tabName === "menu" && window.MenuModule && options.eventId) {
-      window.MenuModule.selectEvent(options.eventId);
+    if (tabName === "events" && window.EventsModule && !options.skipRefresh) {
+      window.EventsModule.render && window.EventsModule.render();
     }
-    if (tabName === "reviews" && window.ReviewsModule) {
-      if (options.eventId) {
-        window.ReviewsModule.selectEvent(options.eventId);
-      } else if (!options.skipRefresh) {
-        window.ReviewsModule.loadAll();
-      }
-    }
-    if (tabName === "qr" && window.QrModule && !options.skipRefresh) {
-      window.QrModule.refresh();
+    if (tabName === "analytics" && window.AnalyticsModule) {
+      window.AnalyticsModule.refresh(false);
     }
   },
 

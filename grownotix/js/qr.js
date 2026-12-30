@@ -463,7 +463,7 @@ const SimpleQR = (function () {
 
   const COLOR_THEMES = [
     { id: "classic", name: "Classic Black", bg: "#ffffff", fg: "#111111", eyeOuter: "#111111", eyeInner: "#111111", frameColor: "#111111" },
-    { id: "grownotix", name: "Grownotix Navy", bg: "#F8F9FA", fg: "#0B192C", eyeOuter: "#0B192C", eyeInner: "#0B192C", frameColor: "#0B192C" },
+    { id: "grownotix", name: "Grownotix Navy", bg: "#FAFAF9", fg: "#0D1D31", eyeOuter: "#0D1D31", eyeInner: "#0D1D31", frameColor: "#0D1D31" },
     { id: "royal-navy", name: "Royal Navy", bg: "#ffffff", fg: "#14294d", eyeOuter: "#14294d", eyeInner: "#1d3f75", frameColor: "#14294d" },
     { id: "luxury-gold", name: "Ivory & Gold", bg: "#fffdf7", fg: "#1c1b18", eyeOuter: "#1c1b18", eyeInner: "#6b4411", frameColor: "#1c1b18" },
     { id: "sunset", name: "Sunset", bg: "#ffffff", gradient: ["#b8320e", "#6a1b9a"], eyeOuter: "#6a1b9a", eyeInner: "#9a2a0b", frameColor: "#6a1b9a" },
@@ -564,7 +564,7 @@ const SimpleQR = (function () {
       }
       case "dots": {
         ctx.beginPath();
-        ctx.arc(cx, cy, s * 0.34, 0, Math.PI * 2);
+        ctx.arc(cx, cy, s * 0.46, 0, Math.PI * 2);
         ctx.fill();
         return;
       }
@@ -740,19 +740,34 @@ const SimpleQR = (function () {
     const mid = 5 * s;
     const cx = x + outer / 2;
     const cy = y + outer / 2;
+    const transparent = !bgColor;
 
     const cutInner = (fn) => {
+      ctx.save();
+      if (transparent) {
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.fillStyle = "#000000";
+      } else {
+        ctx.fillStyle = bgColor;
+      }
       ctx.beginPath();
-      ctx.fillStyle = bgColor;
       fn();
       ctx.fill();
+      ctx.restore();
       ctx.beginPath();
     };
 
     const cutInnerRect = (rx, ry, rw, rh) => {
+      ctx.save();
+      if (transparent) {
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.fillStyle = "#000000";
+      } else {
+        ctx.fillStyle = bgColor;
+      }
       ctx.beginPath();
-      ctx.fillStyle = bgColor;
       ctx.fillRect(rx, ry, rw, rh);
+      ctx.restore();
     };
 
     ctx.beginPath();
@@ -810,7 +825,13 @@ const SimpleQR = (function () {
       }
       case "scallop": {
         ctx.fillRect(x, y, outer, outer);
-        ctx.fillStyle = bgColor;
+        ctx.save();
+        if (transparent) {
+          ctx.globalCompositeOperation = "destination-out";
+          ctx.fillStyle = "#000000";
+        } else {
+          ctx.fillStyle = bgColor;
+        }
         const step = outer / 7;
         for (let i = 0; i < 7; i++) {
           const pos = (i + 0.5) * step;
@@ -821,6 +842,7 @@ const SimpleQR = (function () {
           ctx.beginPath(); ctx.arc(x + outer, y + pos, rad, 0, Math.PI * 2); ctx.fill();
         }
         ctx.fillRect(x + s, y + s, mid, mid);
+        ctx.restore();
         return;
       }
       case "rough": {
@@ -1117,13 +1139,24 @@ const SimpleQR = (function () {
     drawEyeBall(ctx, x + scale * 2, y + scale * 2, scale, eyeBallShape, innerColor);
   }
 
+  function formatTwoDigitNumber(raw) {
+    if (raw === undefined || raw === null) return "";
+    const s = String(raw).trim();
+    if (!s) return "";
+    if (/^\d$/.test(s)) return `0${s}`;
+    if (/^\d{2}$/.test(s)) return s;
+    return "";
+  }
+
   function drawToCanvas(canvas, text, options = {}) {
     const design = {
       ...DEFAULT_DESIGN,
       ...(options.design || {}),
     };
     const logoImg = options.logoImg || null;
-    const ecLevel = logoImg ? "H" : (options.ecLevel || "M");
+    const qrNumber = formatTwoDigitNumber(options.qrNumber);
+    // Always use Error Correction Level H (30% recovery) whenever a logo OR 2-digit overlay is present
+    const ecLevel = logoImg || qrNumber ? "H" : (options.ecLevel || "M");
     const theme = getColorTheme(design.colorId);
     const quiet = options.quietZone ?? 4;
     const scale = options.scale ?? 8;
@@ -1135,30 +1168,59 @@ const SimpleQR = (function () {
     const totalW = qrSide + framePad * 2;
     const totalH = qrSide + framePad * 2 + labelHeight;
 
+    const transparentBg = Boolean(options.transparentBg);
     canvas.width = totalW;
     canvas.height = totalH;
     const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, totalW, totalH);
 
-    // Background / Frame
-    ctx.fillStyle = showFrame ? theme.frameColor : theme.bg;
+    // Background / Frame (when transparentBg=true, QR background & inner frame remain transparent)
     if (showFrame) {
+      ctx.fillStyle = theme.frameColor;
       roundRectPath(ctx, 0, 0, totalW, totalH, scale * 2.2);
       ctx.fill();
+      if (transparentBg) {
+        ctx.save();
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.fillStyle = "#000000";
+        roundRectPath(ctx, framePad, framePad, qrSide, qrSide, scale * 1.4);
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = theme.bg;
+        roundRectPath(ctx, framePad, framePad, qrSide, qrSide, scale * 1.4);
+        ctx.fill();
+      }
+    } else if (!transparentBg) {
       ctx.fillStyle = theme.bg;
-      roundRectPath(ctx, framePad, framePad, qrSide, qrSide, scale * 1.4);
-      ctx.fill();
-    } else {
       ctx.fillRect(0, 0, totalW, totalH);
     }
 
-    // Center logo geometry (uses EC Level H so ~22% width scans reliably)
+    // Center logo geometry (uses EC Level H so ~33% width scans reliably, no boxed border)
     const centerX = framePad + qrSide / 2;
     const centerY = framePad + qrSide / 2;
-    const logoSize = logoImg ? Math.round(size * scale * 0.22) : 0;
-    const platePad = logoImg ? Math.max(4, Math.round(scale * 0.55)) : 0;
-    const plateSize = logoSize + platePad * 2;
+    const logoMaxSize = logoImg ? Math.round(size * scale * 0.33) : 0;
     const isCircleLogo = design.eyeFrameShape === "circle";
-    const clearHalf = logoImg ? plateSize / 2 + scale * 0.25 : 0;
+
+    // Compute exact aspect-preserving (contain) logo dimensions so nothing gets cropped
+    let logoW = 0;
+    let logoH = 0;
+    if (logoImg && logoMaxSize > 0) {
+      const iw = logoImg.naturalWidth || logoImg.width || 1;
+      const ih = logoImg.naturalHeight || logoImg.height || 1;
+      const imgAspect = iw / ih;
+      if (imgAspect >= 1) {
+        logoW = logoMaxSize;
+        logoH = Math.round(logoMaxSize / imgAspect);
+      } else {
+        logoH = logoMaxSize;
+        logoW = Math.round(logoMaxSize * imgAspect);
+      }
+    }
+    const clearPad = scale * 0.3;
+    const clearHalfW = logoImg ? logoW / 2 + clearPad : 0;
+    const clearHalfH = logoImg ? logoH / 2 + clearPad : 0;
+    const clearRadius = logoImg ? Math.max(logoW, logoH) / 2 + clearPad : 0;
 
     // Foreground fill (solid or gradient)
     let fill = theme.fg || "#111111";
@@ -1169,28 +1231,40 @@ const SimpleQR = (function () {
       fill = grad;
     }
 
+    // Optional bottom-right two-digit QR number overlay geometry (strictly inside QR corner,
+    // sized cleanly so it NEVER touches the 3 finder eyes OR the bottom-right alignment pattern)
+    const numBoxW = qrNumber ? scale * 6.8 : 0;
+    const numBoxH = qrNumber ? scale * 4.2 : 0;
+    const numBoxX = qrNumber ? framePad + (quiet + size) * scale - numBoxW : 0;
+    const numBoxY = qrNumber ? framePad + (quiet + size) * scale - numBoxH : 0;
+
     const isInsideLogo = (r, c) => {
       if (!logoImg) return false;
       const mx = framePad + (c + quiet + 0.5) * scale;
       const my = framePad + (r + quiet + 0.5) * scale;
       if (isCircleLogo) {
-        const dx = mx - centerX;
-        const dy = my - centerY;
-        return Math.hypot(dx, dy) < clearHalf;
+        return Math.hypot(mx - centerX, my - centerY) < clearRadius;
       }
-      return Math.abs(mx - centerX) < clearHalf && Math.abs(my - centerY) < clearHalf;
+      return Math.abs(mx - centerX) < clearHalfW && Math.abs(my - centerY) < clearHalfH;
+    };
+
+    const isInsideNumberBadge = (r, c) => {
+      if (!qrNumber) return false;
+      const mx = framePad + (c + quiet + 0.5) * scale;
+      const my = framePad + (r + quiet + 0.5) * scale;
+      return mx >= numBoxX && my >= numBoxY;
     };
 
     ctx.fillStyle = fill;
     for (let r = 0; r < size; r++) {
       for (let c = 0; c < size; c++) {
-        if (!matrix[r][c] || isInFinder(r, c, size) || isInsideLogo(r, c)) continue;
+        if (!matrix[r][c] || isInFinder(r, c, size) || isInsideLogo(r, c) || isInsideNumberBadge(r, c)) continue;
         const x = framePad + (c + quiet) * scale;
         const y = framePad + (r + quiet) * scale;
-        const n = r > 0 && matrix[r - 1][c] === 1 && !isInFinder(r - 1, c, size) && !isInsideLogo(r - 1, c);
-        const so = r < size - 1 && matrix[r + 1][c] === 1 && !isInFinder(r + 1, c, size) && !isInsideLogo(r + 1, c);
-        const w = c > 0 && matrix[r][c - 1] === 1 && !isInFinder(r, c - 1, size) && !isInsideLogo(r, c - 1);
-        const e = c < size - 1 && matrix[r][c + 1] === 1 && !isInFinder(r, c + 1, size) && !isInsideLogo(r, c + 1);
+        const n = r > 0 && matrix[r - 1][c] === 1 && !isInFinder(r - 1, c, size) && !isInsideLogo(r - 1, c) && !isInsideNumberBadge(r - 1, c);
+        const so = r < size - 1 && matrix[r + 1][c] === 1 && !isInFinder(r + 1, c, size) && !isInsideLogo(r + 1, c) && !isInsideNumberBadge(r + 1, c);
+        const w = c > 0 && matrix[r][c - 1] === 1 && !isInFinder(r, c - 1, size) && !isInsideLogo(r, c - 1) && !isInsideNumberBadge(r, c - 1);
+        const e = c < size - 1 && matrix[r][c + 1] === 1 && !isInFinder(r, c + 1, size) && !isInsideLogo(r, c + 1) && !isInsideNumberBadge(r, c + 1);
         drawBodyModule(ctx, x, y, scale, design.bodyShape, n, e, so, w, r, c);
       }
     }
@@ -1200,50 +1274,33 @@ const SimpleQR = (function () {
     const fLeft = framePad + quiet * scale;
     const fRight = framePad + (quiet + size - 7) * scale;
     const fBottom = framePad + (quiet + size - 7) * scale;
-    drawFinderEye(ctx, fLeft, fTop, scale, design.eyeFrameShape, design.eyeBallShape, theme.eyeOuter, theme.eyeInner, theme.bg);
-    drawFinderEye(ctx, fRight, fTop, scale, design.eyeFrameShape, design.eyeBallShape, theme.eyeOuter, theme.eyeInner, theme.bg);
-    drawFinderEye(ctx, fLeft, fBottom, scale, design.eyeFrameShape, design.eyeBallShape, theme.eyeOuter, theme.eyeInner, theme.bg);
+    const eyeBg = transparentBg ? null : theme.bg;
+    drawFinderEye(ctx, fLeft, fTop, scale, design.eyeFrameShape, design.eyeBallShape, theme.eyeOuter, theme.eyeInner, eyeBg);
+    drawFinderEye(ctx, fRight, fTop, scale, design.eyeFrameShape, design.eyeBallShape, theme.eyeOuter, theme.eyeInner, eyeBg);
+    drawFinderEye(ctx, fLeft, fBottom, scale, design.eyeFrameShape, design.eyeBallShape, theme.eyeOuter, theme.eyeInner, eyeBg);
 
-    // Optional center catering logo badge
-    if (logoImg && logoSize > 0) {
+    // Optional center catering logo (background-removed, transparent, borderless, aspect-preserved)
+    if (logoImg && logoW > 0 && logoH > 0) {
       ctx.save();
-      ctx.fillStyle = "#ffffff";
-      if (isCircleLogo) {
-        ctx.beginPath();
-        ctx.arc(centerX, centerY, plateSize / 2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.lineWidth = Math.max(1.5, scale * 0.2);
-        ctx.strokeStyle = theme.eyeOuter || "#0B192C";
-        ctx.stroke();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(logoImg, centerX - logoW / 2, centerY - logoH / 2, logoW, logoH);
+      ctx.restore();
+    }
 
-        ctx.beginPath();
-        ctx.arc(centerX, centerY, logoSize / 2, 0, Math.PI * 2);
-        ctx.clip();
-      } else {
-        const plateRad = Math.round(plateSize * 0.22);
-        const logoRad = Math.round(logoSize * 0.18);
-        roundRectPath(ctx, centerX - plateSize / 2, centerY - plateSize / 2, plateSize, plateSize, plateRad);
-        ctx.fill();
-        ctx.lineWidth = Math.max(1.5, scale * 0.2);
-        ctx.strokeStyle = theme.eyeOuter || "#0B192C";
-        ctx.stroke();
+    // Optional two-digit bold white QR number printed directly over bottom-right dark QR modules
+    if (qrNumber && numBoxW > 0 && numBoxH > 0) {
+      ctx.save();
+      ctx.fillStyle = theme.eyeOuter || theme.fg || "#111111";
+      roundRectPath(ctx, numBoxX, numBoxY, numBoxW, numBoxH, scale * 0.45);
+      ctx.fill();
 
-        roundRectPath(ctx, centerX - logoSize / 2, centerY - logoSize / 2, logoSize, logoSize, logoRad);
-        ctx.clip();
-      }
-
-      // Draw logo cover-cropped inside center badge
-      const iw = logoImg.naturalWidth || logoImg.width || 1;
-      const ih = logoImg.naturalHeight || logoImg.height || 1;
-      const imgAspect = iw / ih;
-      let dw = logoSize;
-      let dh = logoSize;
-      if (imgAspect > 1) {
-        dw = logoSize * imgAspect;
-      } else if (imgAspect < 1) {
-        dh = logoSize / imgAspect;
-      }
-      ctx.drawImage(logoImg, centerX - dw / 2, centerY - dh / 2, dw, dh);
+      ctx.fillStyle = "#FFFFFF";
+      const fontSize = Math.round(scale * 3.25);
+      ctx.font = `900 ${fontSize}px Montserrat, "Arial Black", "Segoe UI", Arial, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(qrNumber, numBoxX + numBoxW / 2, numBoxY + numBoxH / 2 + scale * 0.12);
       ctx.restore();
     }
 
@@ -1324,7 +1381,9 @@ const SimpleQR = (function () {
       quietZone: options.quietZone ?? 4,
       design: options.design,
       logoImg: options.logoImg || null,
+      qrNumber: options.qrNumber,
       ecLevel: options.ecLevel,
+      transparentBg: Boolean(options.transparentBg),
     });
     return canvas.toDataURL("image/png");
   }
@@ -1333,6 +1392,7 @@ const SimpleQR = (function () {
     createMatrix,
     drawToCanvas,
     toDataUrl,
+    formatTwoDigitNumber,
     drawBodyPreview,
     drawEyeFramePreview,
     drawEyeBallPreview,
@@ -1345,6 +1405,7 @@ const SimpleQR = (function () {
     getItemName,
   };
 })();
+window.SimpleQR = SimpleQR;
 
 /* ============================================================================
  * QR MANAGEMENT UI MODULE
@@ -1356,6 +1417,14 @@ window.QrModule = (function () {
   const eyeFramePicker = document.getElementById("qr-eye-frame-picker");
   const eyeBallPicker = document.getElementById("qr-eye-ball-picker");
   const colorPicker = document.getElementById("qr-color-picker");
+  const bodySwatchEl = document.getElementById("qr-body-swatch");
+  const eyeFrameSwatchEl = document.getElementById("qr-eye-frame-swatch");
+  const eyeBallSwatchEl = document.getElementById("qr-eye-ball-swatch");
+  const colorSwatchEl = document.getElementById("qr-color-swatch");
+  const bodyCurrentEl = document.getElementById("qr-body-current");
+  const eyeFrameCurrentEl = document.getElementById("qr-eye-frame-current");
+  const eyeBallCurrentEl = document.getElementById("qr-eye-ball-current");
+  const colorCurrentEl = document.getElementById("qr-color-current");
   const frameToggle = document.getElementById("qr-frame-toggle");
   const resetBtn = document.getElementById("qr-style-reset-btn");
   const selectedLabelEl = document.getElementById("qr-selected-label");
@@ -1423,6 +1492,154 @@ window.QrModule = (function () {
     return `${getApiBaseUrl()}/api/caterings/${encodeURIComponent(qr.catering_id)}/logo?${params.toString()}`;
   }
 
+  /**
+   * Removes solid outer background from a catering logo via edge-connected BFS
+   * flood-fill (preserving interior white shapes/text) and tight-crops empty
+   * transparent margins so the logo renders clean, borderless, and larger.
+   */
+  function stripLogoBackground(img) {
+    try {
+      const MAX = 512;
+      const srcW = img.naturalWidth || img.width || 0;
+      const srcH = img.naturalHeight || img.height || 0;
+      if (!srcW || !srcH) return img;
+
+      const scale = Math.min(1, MAX / Math.max(srcW, srcH));
+      const w = Math.max(1, Math.round(srcW * scale));
+      const h = Math.max(1, Math.round(srcH * scale));
+
+      const work = document.createElement("canvas");
+      work.width = w;
+      work.height = h;
+      const ctx = work.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, w, h);
+
+      const imageData = ctx.getImageData(0, 0, w, h);
+      const data = imageData.data;
+
+      const samplePx = (x, y) => {
+        const i = (y * w + x) * 4;
+        return [data[i], data[i + 1], data[i + 2], data[i + 3]];
+      };
+
+      // Check the 4 corners (inset slightly to avoid JPEG edge artifacts)
+      const inset = Math.min(3, Math.floor(Math.min(w, h) / 10));
+      const corners = [
+        samplePx(inset, inset),
+        samplePx(w - 1 - inset, inset),
+        samplePx(inset, h - 1 - inset),
+        samplePx(w - 1 - inset, h - 1 - inset),
+      ];
+
+      const colorDist = (c1, c2) =>
+        Math.hypot(c1[0] - c2[0], c1[1] - c2[1], c1[2] - c2[2]);
+
+      const alreadyTransparent = corners.every((c) => c[3] < 200);
+
+      if (!alreadyTransparent) {
+        // Use median RGB across opaque corners if at least 3 corners match closely
+        const opaque = corners.filter((c) => c[3] >= 200);
+        if (opaque.length >= 3) {
+          const rs = opaque.map((c) => c[0]).sort((a, b) => a - b);
+          const gs = opaque.map((c) => c[1]).sort((a, b) => a - b);
+          const bs = opaque.map((c) => c[2]).sort((a, b) => a - b);
+          const mid = Math.floor(opaque.length / 2);
+          const bg = [rs[mid], gs[mid], bs[mid]];
+          const matchingCorners = opaque.filter((c) => colorDist(c, bg) <= 45).length;
+
+          if (matchingCorners >= 3) {
+            const SOFT_LOW = 34;
+            const SOFT_HIGH = 72;
+            const visited = new Uint8Array(w * h);
+            const queue = new Int32Array(w * h);
+            let head = 0;
+            let tail = 0;
+
+            const tryPush = (x, y) => {
+              const p = y * w + x;
+              if (visited[p]) return;
+              const i = p * 4;
+              if (data[i + 3] < 16) {
+                visited[p] = 1;
+                queue[tail++] = p;
+                return;
+              }
+              const d = colorDist([data[i], data[i + 1], data[i + 2]], bg);
+              if (d <= SOFT_HIGH) {
+                visited[p] = 1;
+                queue[tail++] = p;
+              }
+            };
+
+            // Seed flood-fill from all 4 outer borders
+            for (let x = 0; x < w; x++) {
+              tryPush(x, 0);
+              tryPush(x, h - 1);
+            }
+            for (let y = 1; y < h - 1; y++) {
+              tryPush(0, y);
+              tryPush(w - 1, y);
+            }
+
+            while (head < tail) {
+              const p = queue[head++];
+              const i = p * 4;
+              const d = colorDist([data[i], data[i + 1], data[i + 2]], bg);
+              if (d <= SOFT_LOW) {
+                data[i + 3] = 0;
+              } else {
+                // Smooth anti-aliased edge transparency & light halo removal
+                const keep = (d - SOFT_LOW) / (SOFT_HIGH - SOFT_LOW);
+                data[i + 3] = Math.round(data[i + 3] * Math.max(0, Math.min(1, keep)));
+              }
+
+              // Continue BFS only through clearly-background pixels so inner colors stay safe
+              if (d <= SOFT_LOW + 18) {
+                const x = p % w;
+                const y = (p - x) / w;
+                if (x > 0) tryPush(x - 1, y);
+                if (x < w - 1) tryPush(x + 1, y);
+                if (y > 0) tryPush(x, y - 1);
+                if (y < h - 1) tryPush(x, y + 1);
+              }
+            }
+
+            ctx.putImageData(imageData, 0, 0);
+          }
+        }
+      }
+
+      // Tight-crop transparent margins around visible logo pixels
+      let minX = w, minY = h, maxX = -1, maxY = -1;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (data[(y * w + x) * 4 + 3] > 24) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) return img;
+
+      const cropW = maxX - minX + 1;
+      const cropH = maxY - minY + 1;
+      // Only return a new canvas if background was stripped or margins were trimmed
+      if (cropW === w && cropH === h && !alreadyTransparent) {
+        return work;
+      }
+      const trimmed = document.createElement("canvas");
+      trimmed.width = cropW;
+      trimmed.height = cropH;
+      trimmed.getContext("2d").drawImage(work, minX, minY, cropW, cropH, 0, 0, cropW, cropH);
+      return trimmed;
+    } catch (err) {
+      console.warn("Logo background removal skipped:", err);
+      return img;
+    }
+  }
+
   function loadLogoImage(url) {
     if (!url) return Promise.resolve(null);
     if (logoLoadedMap.has(url)) return Promise.resolve(logoLoadedMap.get(url));
@@ -1435,14 +1652,16 @@ window.QrModule = (function () {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const blob = await res.blob();
           const objectUrl = URL.createObjectURL(blob);
-          const img = await new Promise((resolve, reject) => {
+          const rawImg = await new Promise((resolve, reject) => {
             const el = new Image();
             el.onload = () => resolve(el);
             el.onerror = () => reject(new Error("Image decode failed"));
             el.src = objectUrl;
           });
-          logoLoadedMap.set(url, img);
-          return img;
+          const processed = stripLogoBackground(rawImg);
+          URL.revokeObjectURL(objectUrl);
+          logoLoadedMap.set(url, processed);
+          return processed;
         } catch (err) {
           console.error(`Logo load attempt ${attempt} failed for ${url}:`, err);
           if (attempt < 2) {
@@ -1458,18 +1677,114 @@ window.QrModule = (function () {
     return promise;
   }
 
-  function saveSingleQrDesign(qrObj, nextDesign) {
+  const saveDesignBtn = document.getElementById("qr-style-save-btn");
+  const discardDesignBtn = document.getElementById("qr-style-discard-btn");
+  const unsavedNoteEl = document.getElementById("qr-unsaved-note");
+
+  let draftQrId = null;
+  let draftDesign = null;
+  let isDesignDirty = false;
+
+  function designEquals(a, b) {
+    const na = normalizeDesign(a);
+    const nb = normalizeDesign(b);
+    return (
+      na.bodyShape === nb.bodyShape &&
+      na.eyeFrameShape === nb.eyeFrameShape &&
+      na.eyeBallShape === nb.eyeBallShape &&
+      na.colorId === nb.colorId &&
+      Boolean(na.showFrame) === Boolean(nb.showFrame)
+    );
+  }
+
+  function getActivePreviewDesign(qrObj) {
+    if (qrObj && draftQrId === qrObj.qr_id && draftDesign) {
+      return draftDesign;
+    }
+    return getQrDesign(qrObj);
+  }
+
+  function syncDraftToSelected(qrObj) {
+    if (!qrObj) {
+      draftQrId = null;
+      draftDesign = null;
+      isDesignDirty = false;
+      updateSaveBarState(null);
+      return;
+    }
+    if (draftQrId !== qrObj.qr_id) {
+      draftQrId = qrObj.qr_id;
+      draftDesign = normalizeDesign(qrObj.design);
+      isDesignDirty = false;
+    }
+    updateSaveBarState(qrObj);
+  }
+
+  function updateSaveBarState(qrObj) {
+    if (saveDesignBtn) {
+      saveDesignBtn.disabled = !qrObj || !isDesignDirty;
+      if (!saveDesignBtn.dataset.saving) {
+        saveDesignBtn.textContent = isDesignDirty ? "Save QR Design" : "Saved ✓";
+      }
+      if (!qrObj) saveDesignBtn.textContent = "Save QR Design";
+    }
+    if (discardDesignBtn) {
+      discardDesignBtn.classList.toggle("hidden", !qrObj || !isDesignDirty);
+    }
+    if (unsavedNoteEl) {
+      unsavedNoteEl.classList.toggle("hidden", !qrObj || !isDesignDirty);
+    }
+  }
+
+  // Only updates LOCAL preview (does NOT call backend until Save QR Design is clicked!)
+  function stageSingleQrDesign(qrObj, nextDesign) {
     if (!qrObj) return;
-    qrObj.design = normalizeDesign(nextDesign);
+    draftQrId = qrObj.qr_id;
+    draftDesign = normalizeDesign(nextDesign);
+    isDesignDirty = !designEquals(draftDesign, qrObj.design);
     renderCustomizer();
     redrawSingleCard(qrObj.qr_id);
+  }
 
-    apiFetch(`/api/qr/${encodeURIComponent(qrObj.qr_id)}/design`, {
-      method: "PUT",
-      body: JSON.stringify(qrObj.design),
-    }).catch((err) => {
+  async function commitDraftDesign() {
+    const qrObj = getSelectedQr();
+    if (!qrObj || !draftDesign || !isDesignDirty) return;
+    if (saveDesignBtn) {
+      saveDesignBtn.dataset.saving = "1";
+      saveDesignBtn.disabled = true;
+      saveDesignBtn.textContent = "Saving...";
+    }
+    try {
+      const savedDesign = normalizeDesign(draftDesign);
+      await apiFetch(`/api/qr/${encodeURIComponent(qrObj.qr_id)}/design`, {
+        method: "PUT",
+        body: JSON.stringify(savedDesign),
+      });
+      qrObj.design = savedDesign;
+      draftDesign = { ...savedDesign };
+      isDesignDirty = false;
+      showToast(`Saved QR design for ${qrObj.event_name || qrObj.qr_id}!`, "success");
+    } catch (err) {
       console.error("Failed to save QR design to D1:", err);
-      showToast(`Could not save design for ${qrObj.qr_id}.`, "error");
+      showToast(err.message || `Could not save design for ${qrObj.qr_id}.`, "error");
+    } finally {
+      if (saveDesignBtn) delete saveDesignBtn.dataset.saving;
+      updateSaveBarState(qrObj);
+    }
+  }
+
+  if (saveDesignBtn) {
+    saveDesignBtn.addEventListener("click", commitDraftDesign);
+  }
+  if (discardDesignBtn) {
+    discardDesignBtn.addEventListener("click", () => {
+      const qrObj = getSelectedQr();
+      if (!qrObj) return;
+      draftDesign = normalizeDesign(qrObj.design);
+      isDesignDirty = false;
+      renderCustomizer();
+      redrawSingleCard(qrObj.qr_id);
+      showToast("Discarded unsaved QR design changes.", "info");
     });
   }
 
@@ -1484,7 +1799,7 @@ window.QrModule = (function () {
       SimpleQR.drawToCanvas(canvas, url, {
         scale: 6,
         quietZone: 4,
-        design: getQrDesign(qrObj),
+        design: getActivePreviewDesign(qrObj),
         logoImg: logoImg || null,
       });
     } catch (err) {
@@ -1493,7 +1808,7 @@ window.QrModule = (function () {
   }
 
   function updateDesignerPreview(qrObj) {
-    const d = getQrDesign(qrObj);
+    const d = getActivePreviewDesign(qrObj);
     if (selectedLabelEl) {
       selectedLabelEl.innerHTML = qrObj
         ? `Editing: <strong>${escapeHtml(qrObj.event_name || qrObj.qr_id)}</strong> (<code>${escapeHtml(qrObj.qr_id)}</code>)`
@@ -1534,7 +1849,7 @@ window.QrModule = (function () {
             SimpleQR.drawToCanvas(previewCanvasEl, url, {
               scale: 6,
               quietZone: 4,
-              design: getQrDesign(qrObj),
+              design: getActivePreviewDesign(qrObj),
               logoImg: img,
             });
           } catch {}
@@ -1599,40 +1914,62 @@ window.QrModule = (function () {
     colorPicker.querySelectorAll("button[data-color-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (!qrObj) return;
-        saveSingleQrDesign(qrObj, { ...getQrDesign(qrObj), colorId: btn.dataset.colorId });
+        stageSingleQrDesign(qrObj, { ...getActivePreviewDesign(qrObj), colorId: btn.dataset.colorId });
       });
     });
   }
 
   function renderCustomizer() {
     const qrObj = getSelectedQr();
-    const activeDesign = getQrDesign(qrObj);
+    syncDraftToSelected(qrObj);
+    const activeDesign = getActivePreviewDesign(qrObj);
     updateDesignerPreview(qrObj);
 
     renderShapeRow(bodyPicker, SimpleQR.bodyShapes, activeDesign.bodyShape, SimpleQR.drawBodyPreview, (id) => {
       if (!qrObj) return;
-      saveSingleQrDesign(qrObj, { ...getQrDesign(qrObj), bodyShape: id });
+      stageSingleQrDesign(qrObj, { ...getActivePreviewDesign(qrObj), bodyShape: id });
     });
     renderShapeRow(eyeFramePicker, SimpleQR.eyeFrameShapes, activeDesign.eyeFrameShape, SimpleQR.drawEyeFramePreview, (id) => {
       if (!qrObj) return;
-      saveSingleQrDesign(qrObj, { ...getQrDesign(qrObj), eyeFrameShape: id });
+      stageSingleQrDesign(qrObj, { ...getActivePreviewDesign(qrObj), eyeFrameShape: id });
     });
     renderShapeRow(eyeBallPicker, SimpleQR.eyeBallShapes, activeDesign.eyeBallShape, SimpleQR.drawEyeBallPreview, (id) => {
       if (!qrObj) return;
-      saveSingleQrDesign(qrObj, { ...getQrDesign(qrObj), eyeBallShape: id });
+      stageSingleQrDesign(qrObj, { ...getActivePreviewDesign(qrObj), eyeBallShape: id });
     });
     renderColorPicker(activeDesign, qrObj);
+
+    // Update collapsed dropdown header labels & mini swatches
+    const activeTheme = SimpleQR.getColorTheme(activeDesign.colorId);
+    if (bodyCurrentEl) bodyCurrentEl.textContent = SimpleQR.getItemName(SimpleQR.bodyShapes, activeDesign.bodyShape);
+    if (eyeFrameCurrentEl) eyeFrameCurrentEl.textContent = SimpleQR.getItemName(SimpleQR.eyeFrameShapes, activeDesign.eyeFrameShape);
+    if (eyeBallCurrentEl) eyeBallCurrentEl.textContent = SimpleQR.getItemName(SimpleQR.eyeBallShapes, activeDesign.eyeBallShape);
+    if (colorCurrentEl) colorCurrentEl.textContent = activeTheme.name;
+    if (colorSwatchEl) {
+      colorSwatchEl.style.background = activeTheme.gradient
+        ? `linear-gradient(135deg, ${activeTheme.gradient[0]}, ${activeTheme.gradient[1]})`
+        : activeTheme.fg;
+    }
+    try {
+      if (bodySwatchEl) SimpleQR.drawBodyPreview(bodySwatchEl, activeDesign.bodyShape);
+      if (eyeFrameSwatchEl) SimpleQR.drawEyeFramePreview(eyeFrameSwatchEl, activeDesign.eyeFrameShape);
+      if (eyeBallSwatchEl) SimpleQR.drawEyeBallPreview(eyeBallSwatchEl, activeDesign.eyeBallShape);
+    } catch (err) {
+      console.error("Accordion swatch error:", err);
+    }
+
     if (frameToggle) {
       frameToggle.checked = Boolean(activeDesign.showFrame);
       frameToggle.disabled = !qrObj;
     }
+    updateSaveBarState(qrObj);
   }
 
   if (frameToggle) {
     frameToggle.addEventListener("change", () => {
       const qrObj = getSelectedQr();
       if (!qrObj) return;
-      saveSingleQrDesign(qrObj, { ...getQrDesign(qrObj), showFrame: frameToggle.checked });
+      stageSingleQrDesign(qrObj, { ...getActivePreviewDesign(qrObj), showFrame: frameToggle.checked });
     });
   }
 
@@ -1640,8 +1977,8 @@ window.QrModule = (function () {
     resetBtn.addEventListener("click", () => {
       const qrObj = getSelectedQr();
       if (!qrObj) return;
-      saveSingleQrDesign(qrObj, { ...SimpleQR.defaultDesign });
-      showToast(`Reset design for ${qrObj.event_name || qrObj.qr_id} only.`, "success");
+      stageSingleQrDesign(qrObj, { ...SimpleQR.defaultDesign });
+      showToast(`Preview reset — click Save QR Design to apply.`, "info");
     });
   }
 
@@ -1838,7 +2175,7 @@ window.QrModule = (function () {
       const qrId = canvas.dataset.qrCanvas;
       const qrObj = qrById.get(qrId);
       const url = buildQrUrl(qrId);
-      const qrDesign = getQrDesign(qrObj);
+      const qrDesign = getActivePreviewDesign(qrObj);
       const logoUrl = isLogoEnabled(qrId) ? getCateringLogoUrl(qrObj) : "";
       const cachedLogo = logoUrl ? logoLoadedMap.get(logoUrl) : null;
 
@@ -1862,7 +2199,7 @@ window.QrModule = (function () {
             SimpleQR.drawToCanvas(liveCanvas, url, {
               scale: 6,
               quietZone: 4,
-              design: getQrDesign(qrObj),
+              design: getActivePreviewDesign(qrObj),
               logoImg: img,
             });
           } catch (err) {
@@ -2019,7 +2356,7 @@ window.QrModule = (function () {
 
     if (action === "download") {
       try {
-        const qrDesign = getQrDesign(qrObj);
+        const qrDesign = getActivePreviewDesign(qrObj);
         const logoUrl = isLogoEnabled(qrId) ? getCateringLogoUrl(qrObj) : "";
         const logoImg = logoUrl ? await loadLogoImage(logoUrl) : null;
         const dataUrl = SimpleQR.toDataUrl(url, {
@@ -2027,8 +2364,9 @@ window.QrModule = (function () {
           quietZone: 4,
           design: qrDesign,
           logoImg,
+          transparentBg: true,
         });
-        const suffix = `${qrDesign.bodyShape}-${qrDesign.eyeFrameShape}-${qrDesign.colorId}${logoImg ? "-logo" : ""}`;
+        const suffix = `${qrDesign.bodyShape}-${qrDesign.eyeFrameShape}-${qrDesign.colorId}${logoImg ? "-logo" : ""}-transparent`;
         const link = document.createElement("a");
         link.href = dataUrl;
         link.download = `${qrId}-${suffix}.png`;
@@ -2044,7 +2382,7 @@ window.QrModule = (function () {
 
     if (action === "print") {
       try {
-        const qrDesign = getQrDesign(qrObj);
+        const qrDesign = getActivePreviewDesign(qrObj);
         const logoUrl = isLogoEnabled(qrId) ? getCateringLogoUrl(qrObj) : "";
         const logoImg = logoUrl ? await loadLogoImage(logoUrl) : null;
         const dataUrl = SimpleQR.toDataUrl(url, {
@@ -2079,5 +2417,39 @@ window.QrModule = (function () {
     }
   }
 
-  return { refresh, render };
+  async function focusQr(qrId, eventId = null, cateringId = null) {
+    if (searchInput) searchInput.value = "";
+    if (cateringFilter) {
+      const catVal = cateringId ? String(cateringId) : "all";
+      const hasOpt = Array.from(cateringFilter.options).some((o) => o.value === catVal);
+      cateringFilter.value = hasOpt ? catVal : "all";
+    }
+    await refresh();
+    const list = window.AdminApp.qrCodes || [];
+    const target =
+      (qrId ? list.find((q) => q.qr_id === qrId) : null) ||
+      (eventId ? list.find((q) => Number(q.active_event_id) === Number(eventId)) : null);
+    if (!target) {
+      showToast("QR code for this event was not found.", "info");
+      return;
+    }
+
+    selectedQrId = target.qr_id;
+    const catFilter = cateringFilter ? cateringFilter.value : "all";
+    const visible = list.filter((qr) => {
+      if (catFilter === "none" && qr.catering_id) return false;
+      if (catFilter !== "all" && catFilter !== "none" && String(qr.catering_id) !== catFilter) return false;
+      return true;
+    });
+    const idx = visible.findIndex((q) => q.qr_id === target.qr_id);
+    currentPage = idx >= 0 ? Math.floor(idx / PAGE_SIZE) + 1 : 1;
+
+    renderCustomizer();
+    render();
+
+    const card = grid.querySelector(`article.qr-card[data-qr-id="${CSS.escape(target.qr_id)}"]`);
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  return { refresh, render, focusQr };
 })();

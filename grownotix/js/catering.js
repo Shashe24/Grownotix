@@ -23,32 +23,161 @@ window.CateringModule = (function () {
   const statusEl = document.getElementById("catering-profile-status");
   const errorBox = document.getElementById("catering-profile-error");
   const listContainer = document.getElementById("caterings-list-container");
+  const searchCombo = document.getElementById("caterings-search-combo");
   const searchInput = document.getElementById("caterings-search");
+  const searchClear = document.getElementById("caterings-search-clear");
+  const searchToggle = document.getElementById("caterings-search-toggle");
+  const searchMenu = document.getElementById("caterings-search-menu");
   const countBadge = document.getElementById("caterings-count-badge");
   const paginationEl = document.getElementById("caterings-pagination");
   const topbarBadge = document.getElementById("topbar-catering-name");
 
   if (!form) return null;
 
-  const PAGE_SIZE = 7;
+  const PAGE_SIZE = 6;
   let currentPage = 1;
+  let selectedCateringFilterId = "";
   let pendingLogoFile = null;
   let pendingPreviewObjectUrl = null;
   let editingExistingLogoUrl = "";
 
+  function updateSearchClearBtn() {
+    if (!searchClear || !searchInput) return;
+    searchClear.classList.toggle("hidden", !selectedCateringFilterId && !searchInput.value.trim());
+  }
+
+  function closeSearchMenu() {
+    if (!searchMenu || !searchInput) return;
+    searchMenu.classList.add("hidden");
+    searchInput.setAttribute("aria-expanded", "false");
+  }
+
+  function openSearchMenu() {
+    if (!searchMenu || !searchInput) return;
+    searchMenu.classList.remove("hidden");
+    searchInput.setAttribute("aria-expanded", "true");
+  }
+
+  function renderSearchMenu(filterText = "") {
+    if (!searchMenu) return;
+    const allList = window.AdminApp.caterings || [];
+    const q = String(filterText || "").trim().toLowerCase();
+    const matched = !q
+      ? allList
+      : allList.filter((c) => {
+          return (
+            String(c.catering_name || "").toLowerCase().includes(q) ||
+            String(c.catering_email || "").toLowerCase().includes(q) ||
+            String(c.catering_phone || "").toLowerCase().includes(q) ||
+            String(c.owner_name || "").toLowerCase().includes(q) ||
+            String(c.owner_phone || "").toLowerCase().includes(q)
+          );
+        });
+
+    let html = `
+      <button type="button" class="combo-option ${!selectedCateringFilterId ? "active" : ""}" data-filter-cat-id="" data-filter-cat-name="" role="option">
+        <span class="combo-option-main">
+          <span class="combo-option-title">All Caterings</span>
+        </span>
+        <span class="combo-option-count">${allList.length}</span>
+      </button>`;
+
+    if (matched.length === 0) {
+      html += `<div class="combo-empty">No matching catering found</div>`;
+    } else {
+      html += matched
+        .map((c) => {
+          const evCount = Number(c.event_count) || 0;
+          const isActive = String(selectedCateringFilterId) === String(c.id);
+          return `
+            <button type="button" class="combo-option ${isActive ? "active" : ""}" data-filter-cat-id="${c.id}" data-filter-cat-name="${escapeHtml(c.catering_name)}" role="option">
+              <span class="combo-option-main">
+                <span class="combo-option-title">${escapeHtml(c.catering_name)}</span>
+                <span class="combo-option-sub">${escapeHtml(c.owner_name || c.catering_phone || "")}</span>
+              </span>
+              <span class="combo-option-count">${evCount} ${evCount === 1 ? "event" : "events"}</span>
+            </button>`;
+        })
+        .join("");
+    }
+
+    searchMenu.innerHTML = html;
+    searchMenu.querySelectorAll("button[data-filter-cat-id]").forEach((btn) => {
+      btn.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        selectedCateringFilterId = btn.dataset.filterCatId;
+        if (searchInput) searchInput.value = btn.dataset.filterCatName;
+        currentPage = 1;
+        closeSearchMenu();
+        updateSearchClearBtn();
+        renderList();
+      });
+    });
+  }
+
   form.addEventListener("submit", handleSave);
   if (searchInput) {
+    searchInput.addEventListener("focus", () => {
+      renderSearchMenu(selectedCateringFilterId ? "" : searchInput.value);
+      openSearchMenu();
+    });
     searchInput.addEventListener("input", () => {
+      selectedCateringFilterId = "";
       currentPage = 1;
+      renderSearchMenu(searchInput.value);
+      openSearchMenu();
+      updateSearchClearBtn();
       renderList();
     });
   }
+  if (searchToggle) {
+    searchToggle.addEventListener("click", () => {
+      if (!searchMenu) return;
+      if (searchMenu.classList.contains("hidden")) {
+        if (searchInput) searchInput.focus();
+        renderSearchMenu("");
+        openSearchMenu();
+      } else {
+        closeSearchMenu();
+      }
+    });
+  }
+  if (searchClear) {
+    searchClear.addEventListener("click", () => {
+      selectedCateringFilterId = "";
+      if (searchInput) searchInput.value = "";
+      currentPage = 1;
+      updateSearchClearBtn();
+      renderSearchMenu("");
+      renderList();
+      if (searchInput) searchInput.focus();
+    });
+  }
+  document.addEventListener("click", (e) => {
+    if (searchCombo && !searchCombo.contains(e.target)) closeSearchMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeSearchMenu();
+  });
+  const logoWrap = document.getElementById("catering-logo-preview-wrap");
+  if (logoWrap && logoInput) {
+    logoWrap.addEventListener("click", (e) => {
+      if (e.target.closest(".logo-corner-actions")) return;
+      logoInput.click();
+    });
+  }
   if (logoChooseBtn && logoInput) {
-    logoChooseBtn.addEventListener("click", () => logoInput.click());
+    logoChooseBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      logoInput.click();
+    });
     logoInput.addEventListener("change", handleLogoPicked);
   }
   if (logoRemoveBtn) {
-    logoRemoveBtn.addEventListener("click", handleRemoveLogo);
+    logoRemoveBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      handleRemoveLogo();
+    });
   }
   if (cancelEditBtn) {
     cancelEditBtn.addEventListener("click", resetForm);
@@ -72,19 +201,26 @@ window.CateringModule = (function () {
       logoPreview.src = src;
       logoPreview.classList.remove("hidden");
       logoPlaceholder.classList.add("hidden");
+      if (logoWrap) logoWrap.classList.add("has-image");
       if (logoRemoveBtn) logoRemoveBtn.classList.remove("hidden");
     } else {
       logoPreview.removeAttribute("src");
       logoPreview.classList.add("hidden");
       logoPlaceholder.classList.remove("hidden");
+      if (logoWrap) logoWrap.classList.remove("has-image");
       if (logoRemoveBtn) logoRemoveBtn.classList.add("hidden");
     }
   }
 
   function setLogoStatus(text, tone = "") {
     if (!logoStatus) return;
-    logoStatus.className = "help-text mt-sm" + (tone ? ` logo-status-${tone}` : "");
-    logoStatus.textContent = text;
+    if (tone === "err" || tone === "ok") {
+      logoStatus.className = `help-text mt-sm logo-status-${tone}`;
+      logoStatus.textContent = text;
+    } else {
+      logoStatus.textContent = "";
+      logoStatus.className = "help-text hidden";
+    }
   }
 
   function fullLogoUrl(logoPath) {
@@ -113,39 +249,74 @@ window.CateringModule = (function () {
       return;
     }
 
-    setLogoStatus("Checking image dimensions...");
     const objUrl = URL.createObjectURL(file);
     try {
-      const dims = await new Promise((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
-        img.onerror = () => reject(new Error("Could not read image file."));
-        img.src = objUrl;
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Could not read image file."));
+        el.src = objUrl;
       });
 
-      if (dims.w !== 1080 || dims.h !== 1080) {
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      let finalFile = file;
+      let previewUrl = objUrl;
+
+      // Accept ANY image size: if not already 1080×1080, cleanly fit/center it onto a 1080×1080 canvas
+      if (w !== 1080 || h !== 1080) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1080;
+        canvas.height = 1080;
+        const ctx = canvas.getContext("2d");
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+
+        const isJpeg = file.type === "image/jpeg";
+        if (isJpeg) {
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(0, 0, 1080, 1080);
+        }
+
+        const scale = Math.min(1080 / w, 1080 / h);
+        const drawW = Math.round(w * scale);
+        const drawH = Math.round(h * scale);
+        const offsetX = Math.round((1080 - drawW) / 2);
+        const offsetY = Math.round((1080 - drawH) / 2);
+        ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
+
+        const outMime = isJpeg ? "image/jpeg" : "image/png";
+        const outExt = isJpeg ? ".jpg" : ".png";
+        const blob = await new Promise((resolve, reject) => {
+          canvas.toBlob(
+            (b) => (b ? resolve(b) : reject(new Error("Could not resize image."))),
+            outMime,
+            0.95
+          );
+        });
+
+        const baseName = String(file.name || "logo").replace(/\.[^.]+$/, "");
+        finalFile = new File([blob], `${baseName}-1080x1080${outExt}`, { type: outMime });
         URL.revokeObjectURL(objUrl);
-        logoInput.value = "";
-        pendingLogoFile = null;
-        showLogoPreview(editingExistingLogoUrl);
-        setLogoStatus(
-          `Logo must be exactly 1080 × 1080 px (your image is ${dims.w} × ${dims.h} px).`,
-          "err"
-        );
-        showToast(`Logo is ${dims.w}×${dims.h} px — must be 1080×1080 px.`, "error");
-        return;
+        previewUrl = URL.createObjectURL(blob);
       }
 
       clearPendingObjectUrl();
-      pendingPreviewObjectUrl = objUrl;
-      pendingLogoFile = file;
-      showLogoPreview(objUrl);
-      setLogoStatus(`✓ ${file.name} (1080 × 1080 px) ready to save.`, "ok");
+      pendingPreviewObjectUrl = previewUrl;
+      pendingLogoFile = finalFile;
+      showLogoPreview(previewUrl);
+      setLogoStatus("", "");
+      showToast(
+        w === 1080 && h === 1080
+          ? "Logo ready to save."
+          : `Auto-fitted logo (${w}×${h} → 1080×1080). Ready to save!`,
+        "success"
+      );
     } catch (err) {
       URL.revokeObjectURL(objUrl);
       logoInput.value = "";
       pendingLogoFile = null;
-      setLogoStatus(err.message || "Could not validate image.", "err");
+      setLogoStatus(err.message || "Could not process image.", "err");
     }
   }
 
@@ -199,10 +370,8 @@ window.CateringModule = (function () {
     saveBtn.textContent = "Save & Continue to Events →";
     if (cancelEditBtn) cancelEditBtn.classList.add("hidden");
     if (statusEl) {
-      statusEl.textContent =
-        window.AdminApp.caterings.length > 0
-          ? "Add another catering below, or jump straight to Events."
-          : "Add your first catering business to continue to Events.";
+      statusEl.textContent = "";
+      statusEl.classList.add("hidden");
     }
   }
 
@@ -227,9 +396,13 @@ window.CateringModule = (function () {
     errorBox.textContent = "";
     saveBtn.textContent = "Update Catering";
     if (cancelEditBtn) cancelEditBtn.classList.remove("hidden");
-    if (statusEl) statusEl.textContent = `Editing: ${c.catering_name}`;
-    nameInput.focus();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (statusEl) {
+      statusEl.textContent = `Editing: ${c.catering_name}`;
+      statusEl.classList.remove("hidden");
+    }
+    const formCard = form.closest(".catering-form-card") || form;
+    formCard.scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(() => nameInput.focus(), 120);
   }
 
   function updateHeaderAndButtons() {
@@ -242,7 +415,8 @@ window.CateringModule = (function () {
         topbarBadge.classList.remove("hidden");
       }
       if (!idInput.value && statusEl) {
-        statusEl.textContent = "Add another catering below, or jump straight to Events.";
+        statusEl.textContent = "";
+        statusEl.classList.add("hidden");
       }
     } else {
       if (skipBtn) skipBtn.classList.add("hidden");
@@ -258,7 +432,10 @@ window.CateringModule = (function () {
 
   function closeActionMenus() {
     document.querySelectorAll(".action-menu-dropdown.open").forEach((menu) => {
-      menu.classList.remove("open");
+      menu.classList.remove("open", "open-up");
+    });
+    document.querySelectorAll(".cat-grid-card.menu-open").forEach((card) => {
+      card.classList.remove("menu-open");
     });
     document.querySelectorAll(".action-kebab-btn[aria-expanded='true']").forEach((btn) => {
       btn.setAttribute("aria-expanded", "false");
@@ -271,13 +448,28 @@ window.CateringModule = (function () {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeActionMenus();
   });
-  window.addEventListener("scroll", closeActionMenus, true);
   window.addEventListener("resize", closeActionMenus);
 
   function toggleActionMenu(btn, dropdown) {
     const isOpen = dropdown.classList.contains("open");
     closeActionMenus();
     if (isOpen) return;
+
+    const card = btn.closest(".cat-grid-card");
+    if (card) {
+      // Absolute positioning anchored directly to the ⋮ button (no transform/fixed glitch!)
+      card.classList.add("menu-open");
+      dropdown.style.left = "";
+      dropdown.style.top = "";
+      dropdown.classList.add("open");
+      btn.setAttribute("aria-expanded", "true");
+
+      const rect = btn.getBoundingClientRect();
+      const menuHeight = dropdown.offsetHeight || 110;
+      const shouldOpenUp = rect.bottom + menuHeight + 12 > window.innerHeight && rect.top > menuHeight + 12;
+      dropdown.classList.toggle("open-up", shouldOpenUp);
+      return;
+    }
 
     const rect = btn.getBoundingClientRect();
     dropdown.classList.add("open");
@@ -313,20 +505,23 @@ window.CateringModule = (function () {
       return;
     }
 
-    const query = searchInput ? searchInput.value.trim().toLowerCase() : "";
-    const filtered = !query
-      ? allList
-      : allList.filter((c) => {
-          return (
-            String(c.catering_name || "").toLowerCase().includes(query) ||
-            String(c.catering_email || "").toLowerCase().includes(query) ||
-            String(c.catering_phone || "").toLowerCase().includes(query) ||
-            String(c.owner_name || "").toLowerCase().includes(query) ||
-            String(c.owner_phone || "").toLowerCase().includes(query)
-          );
-        });
+    const query = !selectedCateringFilterId && searchInput ? searchInput.value.trim().toLowerCase() : "";
+    const filtered = selectedCateringFilterId
+      ? allList.filter((c) => String(c.id) === String(selectedCateringFilterId))
+      : !query
+        ? allList
+        : allList.filter((c) => {
+            return (
+              String(c.catering_name || "").toLowerCase().includes(query) ||
+              String(c.catering_email || "").toLowerCase().includes(query) ||
+              String(c.catering_phone || "").toLowerCase().includes(query) ||
+              String(c.owner_name || "").toLowerCase().includes(query) ||
+              String(c.owner_phone || "").toLowerCase().includes(query)
+            );
+          });
 
-    updateCountBadge(allList.length, filtered.length, Boolean(query));
+    updateCountBadge(allList.length, filtered.length, Boolean(selectedCateringFilterId || query));
+    updateSearchClearBtn();
 
     if (filtered.length === 0) {
       listContainer.innerHTML = `<div class="empty-state">No caterings match "<strong>${escapeHtml(searchInput.value.trim())}</strong>".</div>`;
@@ -343,71 +538,69 @@ window.CateringModule = (function () {
     const showingFrom = startIdx + 1;
     const showingTo = startIdx + pageItems.length;
 
-    const rowsHtml = pageItems
+    const cardsHtml = pageItems
       .map((c) => {
         const count = Number(c.event_count) || 0;
         const logoUrl = fullLogoUrl(c.logo_url);
         const initial = String(c.catering_name || "C").trim().charAt(0).toUpperCase() || "C";
-        const logoHtml = logoUrl
-          ? `<img class="catering-table-logo" src="${escapeHtml(logoUrl)}" alt="${escapeHtml(c.catering_name)} logo" />`
-          : `<span class="catering-table-monogram" aria-hidden="true">${escapeHtml(initial)}</span>`;
+        const bannerHtml = logoUrl
+          ? `<div class="cat-card-banner has-logo"><img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(c.catering_name)} logo" loading="lazy" /></div>`
+          : `<div class="cat-card-banner is-monogram" aria-hidden="true"><span>${escapeHtml(initial)}</span></div>`;
+        const statusPill = count > 0
+          ? `<span class="cat-status-pill connected"><i class="cat-dot"></i>${count} ${count === 1 ? "Event" : "Events"} Linked</span>`
+          : `<span class="cat-status-pill empty"><i class="cat-dot"></i>No Events Yet</span>`;
 
         return `
-          <tr>
-            <td>
-              <div class="catering-name-cell">
-                ${logoHtml}
-                <div>
-                  <div class="event-title-cell">${escapeHtml(c.catering_name)}</div>
-                  <div class="event-notes-snippet">${escapeHtml(c.catering_email)}</div>
+          <article class="cat-grid-card" data-card-catering-id="${c.id}" tabindex="0" role="button" aria-label="View events for ${escapeHtml(c.catering_name)}">
+            ${bannerHtml}
+            <div class="cat-card-body">
+              <div class="cat-card-title" title="${escapeHtml(c.catering_name)}">${escapeHtml(c.catering_name)}</div>
+              <div class="cat-card-meta">${escapeHtml(c.catering_phone)} &middot; ${escapeHtml(c.owner_name)}</div>
+              <div class="cat-card-email" title="${escapeHtml(c.catering_email)}">${escapeHtml(c.catering_email)}</div>
+              <div class="cat-card-status-row">${statusPill}</div>
+
+              <div class="cat-card-actions">
+                <button type="button" class="btn btn-primary btn-sm cat-open-btn" data-catering-action="events" data-id="${c.id}">
+                  View Events &rarr;
+                </button>
+                <div class="action-menu">
+                  <button
+                    type="button"
+                    class="action-kebab-btn cat-kebab-btn"
+                    data-kebab-btn="${c.id}"
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                    aria-label="More actions for ${escapeHtml(c.catering_name)}"
+                  >&#8942;</button>
+                  <div class="action-menu-dropdown" role="menu">
+                    <button type="button" class="action-menu-item" role="menuitem" data-catering-action="edit" data-id="${c.id}">Edit</button>
+                    <div class="action-menu-divider"></div>
+                    <button type="button" class="action-menu-item action-menu-danger" role="menuitem" data-catering-action="delete" data-id="${c.id}">Delete</button>
+                  </div>
                 </div>
               </div>
-            </td>
-            <td>${escapeHtml(c.catering_phone)}</td>
-            <td>
-              <div>${escapeHtml(c.owner_name)}</div>
-              ${c.owner_phone ? `<div class="event-notes-snippet">${escapeHtml(c.owner_phone)}</div>` : ""}
-            </td>
-            <td><span class="badge badge-info">${count} ${count === 1 ? "event" : "events"}</span></td>
-            <td>
-              <div class="action-menu">
-                <button
-                  type="button"
-                  class="action-kebab-btn"
-                  data-kebab-btn="${c.id}"
-                  aria-haspopup="menu"
-                  aria-expanded="false"
-                  aria-label="Actions for ${escapeHtml(c.catering_name)}"
-                >&#8942;</button>
-                <div class="action-menu-dropdown" role="menu">
-                  <button type="button" class="action-menu-item" role="menuitem" data-catering-action="events" data-id="${c.id}">Events</button>
-                  <button type="button" class="action-menu-item" role="menuitem" data-catering-action="edit" data-id="${c.id}">Edit</button>
-                  <div class="action-menu-divider"></div>
-                  <button type="button" class="action-menu-item action-menu-danger" role="menuitem" data-catering-action="delete" data-id="${c.id}">Delete</button>
-                </div>
-              </div>
-            </td>
-          </tr>
+            </div>
+          </article>
         `;
       })
       .join("");
 
-    listContainer.innerHTML = `
-      <div class="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Catering / Email</th>
-              <th>Catering Phone</th>
-              <th>Owner</th>
-              <th>Linked Events</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-      </div>
-    `;
+    listContainer.innerHTML = `<div class="cat-card-grid">${cardsHtml}</div>`;
+
+    // Clicking anywhere on the catering card (outside ⋮ menu) opens that catering's Events
+    listContainer.querySelectorAll("article.cat-grid-card[data-card-catering-id]").forEach((card) => {
+      card.addEventListener("click", (e) => {
+        if (e.target.closest(".action-menu, button[data-kebab-btn], button[data-catering-action]")) return;
+        handleRowAction("events", Number(card.dataset.cardCateringId));
+      });
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          if (e.target !== card) return;
+          e.preventDefault();
+          handleRowAction("events", Number(card.dataset.cardCateringId));
+        }
+      });
+    });
 
     listContainer.querySelectorAll("button[data-kebab-btn]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
@@ -418,7 +611,8 @@ window.CateringModule = (function () {
     });
 
     listContainer.querySelectorAll("button[data-catering-action]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
         closeActionMenus();
         handleRowAction(btn.dataset.cateringAction, Number(btn.dataset.id));
       });
@@ -458,6 +652,9 @@ window.CateringModule = (function () {
   }
 
   async function loadProfile() {
+    if (listContainer && window.AdminApp.caterings.length === 0) {
+      listContainer.innerHTML = renderLoaderHtml("Loading caterings...");
+    }
     try {
       const data = await apiFetch("/api/caterings");
       window.AdminApp.caterings = Array.isArray(data.caterings) ? data.caterings : [];

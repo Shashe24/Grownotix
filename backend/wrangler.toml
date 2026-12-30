@@ -20,6 +20,15 @@ database_id = "0411c006-deb6-4992-937e-ea171757aec2"
 binding = "UPLOADS"
 bucket_name = "grownotix-uploads"
 
+# Service Bindings to dedicated Workers (zero extra HTTP hop, keeps printed QR URLs working!)
+[[services]]
+binding = "GUEST"
+service = "grownotix-guest"
+
+[[services]]
+binding = "UPLOADS_WORKER"
+service = "grownotix-uploads"
+
 # IMPORTANT: Do NOT put secrets in this file!
 # Set your signing secret using Cloudflare Secrets instead:
 #   wrangler secret put AUTH_SECRET

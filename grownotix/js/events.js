@@ -35,13 +35,28 @@ window.EventsModule = (function () {
   statusFilter.addEventListener("change", render);
   form.addEventListener("submit", handleSave);
 
+  function closeAllEventMenus() {
+    listContainer.querySelectorAll(".action-menu-dropdown.open").forEach((m) => {
+      m.classList.remove("open", "open-up");
+    });
+    listContainer.querySelectorAll(".cat-grid-card.menu-open").forEach((c) => {
+      c.classList.remove("menu-open");
+    });
+    listContainer.querySelectorAll(".action-kebab-btn[aria-expanded='true']").forEach((b) => {
+      b.setAttribute("aria-expanded", "false");
+    });
+  }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".ev-grid-card .action-menu")) closeAllEventMenus();
+  });
+
   function filterByCatering(cateringIdStr) {
     if (cateringFilter) cateringFilter.value = cateringIdStr || "all";
     render();
   }
 
   async function loadEvents() {
-    listContainer.innerHTML = `<div class="empty-state">Loading events...</div>`;
+    listContainer.innerHTML = renderLoaderHtml("Loading events...");
     try {
       const data = await apiFetch("/api/events");
       window.AdminApp.events = Array.isArray(data.events) ? data.events : [];
@@ -84,106 +99,103 @@ window.EventsModule = (function () {
       return;
     }
 
-    const rowsHtml = filtered
+    const cardsHtml = filtered
       .map((ev) => {
         const isActive = Number(ev.is_active) === 1;
-        const badgeClass = isActive ? "badge-active badge-dot" : "badge-inactive badge-dot";
-        const badgeLabel = isActive ? "Active" : "Inactive";
-        const ratingHtml =
-          Number(ev.review_count) > 0
-            ? `<span class="rating-pill"><span class="rating-star">★</span> ${Number(ev.avg_rating).toFixed(1)} <span class="rating-count">(${ev.review_count})</span></span>`
-            : `<span class="help-text">—</span>`;
-
-        const cateringBadge = ev.catering_name
-          ? `<span class="badge badge-info">${escapeHtml(ev.catering_name)}</span>`
-          : `<span class="badge badge-muted">Unlinked</span>`;
-        const qrUrl = ev.event_qr_id
-          ? `${getQrBaseUrl()}/qr/${encodeURIComponent(ev.event_qr_id)}`
+        const qrNum = ev.event_qr_number ? String(ev.event_qr_number).trim() : "";
+        const qrUrl = ev.event_qr_id ? `${getQrBaseUrl()}/qr/${encodeURIComponent(ev.event_qr_id)}` : "";
+        const ogUrl = ev.preview_image_url
+          ? (/^https?:\/\//i.test(ev.preview_image_url)
+              ? ev.preview_image_url
+              : `${getApiBaseUrl()}${ev.preview_image_url}`)
           : "";
-        const qrActionCell = ev.event_qr_id
-          ? `<div class="qr-cell-stack">
-               <code>${escapeHtml(ev.event_qr_id)}</code>
-               <a class="qr-live-link" href="${escapeHtml(qrUrl)}" target="_blank" rel="noopener">Open Live ↗</a>
-             </div>`
-          : `<button type="button" class="btn btn-secondary btn-xs" data-action="gen-qr" data-id="${ev.id}">+ Create QR</button>`;
+        const initial = String(ev.name || "E").trim().charAt(0).toUpperCase() || "E";
+        const bannerHtml = ogUrl
+          ? `<div class="cat-card-banner has-logo ev-card-banner-og"><img src="${escapeHtml(ogUrl)}" alt="${escapeHtml(ev.name)}" loading="lazy" /></div>`
+          : `<div class="cat-card-banner is-monogram" aria-hidden="true"><span>${escapeHtml(initial)}</span></div>`;
+
+        const statusPill = isActive
+          ? `<span class="cat-status-pill connected"><i class="cat-dot"></i>Active</span>`
+          : `<span class="cat-status-pill empty"><i class="cat-dot"></i>Inactive</span>`;
+
+        const ratingPill =
+          Number(ev.review_count) > 0
+            ? `<span class="ev-card-rating">★ ${Number(ev.avg_rating).toFixed(1)} (${ev.review_count})</span>`
+            : "";
+
+        const qrNumLabel = qrNum ? `QR: #${escapeHtml(qrNum)}` : "QR: —";
 
         return `
-          <tr>
-            <td>
-              <div class="event-title-cell">${escapeHtml(ev.name)}</div>
-              <div class="event-notes-snippet">ID: <code>${escapeHtml(ev.id)}</code>${ev.notes ? ` &middot; ${escapeHtml(ev.notes)}` : ""}</div>
-            </td>
-            <td>${cateringBadge}</td>
-            <td class="date-cell">${escapeHtml(formatDate(ev.event_date))}</td>
-            <td><span class="badge ${badgeClass}">${badgeLabel}</span></td>
-            <td>${qrActionCell}</td>
-            <td>${ratingHtml}</td>
-            <td class="td-actions">
-              <div class="action-menu">
-                <button
-                  type="button"
-                  class="action-kebab-btn"
-                  data-event-kebab="${ev.id}"
-                  aria-haspopup="menu"
-                  aria-expanded="false"
-                  aria-label="Actions for ${escapeHtml(ev.name)}"
-                >&#8942;</button>
-                <div class="action-menu-dropdown" role="menu">
-                  <button type="button" class="action-menu-item" role="menuitem" data-action="menu" data-id="${ev.id}">Menu</button>
-                  <button type="button" class="action-menu-item" role="menuitem" data-action="reviews" data-id="${ev.id}">Reviews</button>
-                  <button type="button" class="action-menu-item" role="menuitem" data-action="edit" data-id="${ev.id}">Edit</button>
-                  <button type="button" class="action-menu-item" role="menuitem" data-action="toggle" data-id="${ev.id}">${isActive ? "Deactivate" : "Activate"}</button>
-                  <div class="action-menu-divider"></div>
-                  <button type="button" class="action-menu-item action-menu-danger" role="menuitem" data-action="delete" data-id="${ev.id}">Delete</button>
+          <article class="cat-grid-card ev-grid-card" data-card-event-id="${ev.id}" tabindex="0" role="button" aria-label="Manage event ${escapeHtml(ev.name)}">
+            ${bannerHtml}
+            <div class="cat-card-body">
+              <div class="cat-card-title" title="${escapeHtml(ev.name)}">${escapeHtml(ev.name)}</div>
+              <div class="cat-card-meta">${escapeHtml(ev.catering_name || "Unlinked")}</div>
+              <div class="cat-card-email" title="${ev.event_qr_id ? `QR ID: ${escapeHtml(ev.event_qr_id)}` : "No QR assigned"}">${qrNumLabel}</div>
+              <div class="cat-card-status-row ev-status-row">
+                ${statusPill}
+                ${ratingPill}
+              </div>
+
+              <div class="cat-card-actions">
+                ${qrUrl
+                  ? `<a class="btn btn-primary btn-sm btn-link cat-open-btn" href="${escapeHtml(qrUrl)}" target="_blank" rel="noopener">Open Live &#8599;</a>`
+                  : `<button type="button" class="btn btn-secondary btn-sm cat-open-btn" data-action="gen-qr" data-id="${ev.id}">+ Create QR</button>`}
+                <div class="action-menu">
+                  <button
+                    type="button"
+                    class="action-kebab-btn cat-kebab-btn"
+                    data-event-kebab="${ev.id}"
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                    aria-label="More actions for ${escapeHtml(ev.name)}"
+                  >&#8942;</button>
+                  <div class="action-menu-dropdown" role="menu">
+                    <button type="button" class="action-menu-item" role="menuitem" data-action="toggle" data-id="${ev.id}">${isActive ? "Deactivate" : "Activate"}</button>
+                    <div class="action-menu-divider"></div>
+                    <button type="button" class="action-menu-item action-menu-danger" role="menuitem" data-action="delete" data-id="${ev.id}">Delete</button>
+                  </div>
                 </div>
               </div>
-            </td>
-          </tr>
+            </div>
+          </article>
         `;
       })
       .join("");
 
-    listContainer.innerHTML = `
-      <div class="table-scroll table-modern">
-        <table>
-          <thead>
-            <tr>
-              <th>Event / Venue</th>
-              <th>Catering</th>
-              <th>Date</th>
-              <th>Status</th>
-              <th>QR Code</th>
-              <th>Reviews</th>
-              <th class="th-actions">Actions</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-      </div>
-    `;
-
-    function closeMenus() {
-      document.querySelectorAll(".action-menu-dropdown.open").forEach((m) => m.classList.remove("open"));
-      document.querySelectorAll(".action-kebab-btn[aria-expanded='true']").forEach((b) => b.setAttribute("aria-expanded", "false"));
-    }
+    listContainer.innerHTML = `<div class="cat-card-grid ev-card-grid">${cardsHtml}</div>`;
 
     function openMenu(btn, dropdown) {
       const wasOpen = dropdown.classList.contains("open");
-      closeMenus();
+      closeAllEventMenus();
       if (wasOpen) return;
 
-      const rect = btn.getBoundingClientRect();
+      const card = btn.closest(".cat-grid-card");
+      if (card) card.classList.add("menu-open");
       dropdown.classList.add("open");
       btn.setAttribute("aria-expanded", "true");
 
-      const menuWidth = 156;
-      const menuHeight = dropdown.offsetHeight || 200;
-      const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth));
-      const openAbove = rect.bottom + menuHeight + 8 > window.innerHeight && rect.top > menuHeight + 8;
-      const top = openAbove ? rect.top - menuHeight - 6 : rect.bottom + 6;
-      dropdown.style.left = `${left}px`;
-      dropdown.style.top = `${top}px`;
+      const rect = btn.getBoundingClientRect();
+      const menuHeight = dropdown.offsetHeight || 110;
+      if (rect.bottom + menuHeight + 16 > window.innerHeight && rect.top > menuHeight + 16) {
+        dropdown.classList.add("open-up");
+      }
     }
+
+    // Clicking anywhere on the event card (outside links/buttons/⋮) opens Manage Event
+    listContainer.querySelectorAll("article.ev-grid-card[data-card-event-id]").forEach((card) => {
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("a, button, .action-menu")) return;
+        window.location.href = `manage-event.html?event_id=${card.dataset.cardEventId}`;
+      });
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          if (e.target !== card) return;
+          e.preventDefault();
+          window.location.href = `manage-event.html?event_id=${card.dataset.cardEventId}`;
+        }
+      });
+    });
 
     listContainer.querySelectorAll("button[data-event-kebab]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
@@ -194,8 +206,9 @@ window.EventsModule = (function () {
     });
 
     listContainer.querySelectorAll("button[data-action]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        closeMenus();
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeAllEventMenus();
         handleRowAction(btn.dataset.action, Number(btn.dataset.id));
       });
     });
@@ -290,12 +303,20 @@ window.EventsModule = (function () {
       openModal(ev);
       return;
     }
+    if (action === "manage") {
+      window.location.href = `manage-event.html?event_id=${id}`;
+      return;
+    }
     if (action === "menu") {
-      window.AdminApp.switchTab("menu", { eventId: id });
+      window.location.href = `manage-event.html?event_id=${id}#sec-menu`;
+      return;
+    }
+    if (action === "qr-edit") {
+      window.location.href = `manage-event.html?event_id=${id}#sec-qr`;
       return;
     }
     if (action === "reviews") {
-      window.AdminApp.switchTab("reviews", { eventId: id });
+      window.location.href = `manage-event.html?event_id=${id}#sec-reviews`;
       return;
     }
     if (action === "gen-qr") {
@@ -347,5 +368,5 @@ window.EventsModule = (function () {
     }
   }
 
-  return { loadEvents, filterByCatering };
+  return { loadEvents, render, filterByCatering };
 })();

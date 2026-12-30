@@ -1,0 +1,16 @@
+name = "grownotix-uploads"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+workers_dev = false
+
+[vars]
+ALLOWED_ORIGIN = "https://grownotix-admin.grownotix.workers.dev"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "grownotix_db"
+database_id = "0411c006-deb6-4992-937e-ea171757aec2"
+
+[[r2_buckets]]
+binding = "UPLOADS"
+bucket_name = "grownotix-uploads"

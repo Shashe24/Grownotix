@@ -72,6 +72,26 @@
     localStorage.removeItem(TOKEN_KEY);
   }
 
+  let catActiveRequests = 0;
+
+  function setTopLoader(active) {
+    let bar = document.getElementById("gx-progress-bar");
+    if (!bar && document.body) {
+      bar = document.createElement("div");
+      bar.id = "gx-progress-bar";
+      bar.setAttribute("role", "progressbar");
+      bar.setAttribute("aria-label", "Loading data");
+      document.body.appendChild(bar);
+    }
+    if (!bar) return;
+    catActiveRequests = Math.max(0, catActiveRequests + (active ? 1 : -1));
+    bar.classList.toggle("active", catActiveRequests > 0);
+  }
+
+  function loaderMarkup(msg) {
+    return `<div class="gx-loader" role="status" aria-live="polite"><span class="gx-spinner" aria-hidden="true"></span><span>${esc(msg)}</span></div>`;
+  }
+
   async function apiCall(path, options = {}) {
     const headers = new Headers(options.headers || {});
     const token = getToken();
@@ -82,17 +102,22 @@
       headers.set("Content-Type", "application/json");
     }
 
-    const res = await fetch(`${API_BASE_URL}${path}`, { cache: "no-store", ...options, headers });
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && !options.skipLogout) {
-      clearToken();
-      showLogin();
-      throw new Error(data.error || "Session expired. Please sign in again.");
+    setTopLoader(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}${path}`, { cache: "no-store", ...options, headers });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 && !options.skipLogout) {
+        clearToken();
+        showLogin();
+        throw new Error(data.error || "Session expired. Please sign in again.");
+      }
+      if (!res.ok) {
+        throw new Error(data.error || `Request failed (${res.status})`);
+      }
+      return data;
+    } finally {
+      setTopLoader(false);
     }
-    if (!res.ok) {
-      throw new Error(data.error || `Request failed (${res.status})`);
-    }
-    return data;
   }
 
   function showLogin() {
@@ -310,6 +335,10 @@
   }
 
   async function loadDashboard() {
+    const evBox = document.getElementById("cat-events-container");
+    const rvBox = document.getElementById("cat-reviews-list");
+    if (evBox) evBox.innerHTML = loaderMarkup("Loading events...");
+    if (rvBox) rvBox.innerHTML = loaderMarkup("Loading reviews from R2...");
     try {
       const data = await apiCall("/api/caterer/dashboard");
       renderDashboard(data);

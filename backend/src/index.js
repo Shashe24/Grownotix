@@ -61,10 +61,15 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const method = request.method.toUpperCase();
 
-    // Public guest-facing webpage (HTML) — never blocked by admin CORS policy
+    // Public guest-facing webpage (HTML) — delegated to grownotix-guest Worker via Service Binding
     const guestPageMatch = path.match(/^\/qr\/([^/]+)$/);
     if (method === "GET" && guestPageMatch) {
       try {
+        if (env.GUEST) {
+          const h = new Headers(request.headers);
+          h.set("X-Original-Origin", url.origin);
+          return await env.GUEST.fetch(new Request(request.url, { method: "GET", headers: h }));
+        }
         const qrId = decodeURIComponent(guestPageMatch[1]);
         return await handleGuestQrPage(qrId, env, url.origin);
       } catch (err) {
@@ -73,14 +78,42 @@ export default {
       }
     }
 
-    // Public catering logo image (used on guest QR pages and admin table)
+    // Public catering logo image — delegated to grownotix-guest Worker
     const cateringLogoPublicMatch = path.match(/^\/api\/caterings\/(\d+)\/logo$/);
     if (method === "GET" && cateringLogoPublicMatch) {
       try {
+        if (env.GUEST) return await env.GUEST.fetch(request);
         const cateringId = parsePositiveInt(cateringLogoPublicMatch[1]);
         return await handleGetCateringLogo(cateringId, env);
       } catch (err) {
         console.error("Unhandled catering logo fetch error:", err);
+        return new Response("Not found", { status: 404 });
+      }
+    }
+
+    // Public event OG preview image — delegated to grownotix-guest Worker
+    const eventPreviewPublicMatch = path.match(/^\/api\/events\/(\d+)\/preview-image$/);
+    if (method === "GET" && eventPreviewPublicMatch) {
+      try {
+        if (env.GUEST) return await env.GUEST.fetch(request);
+        const eventId = parsePositiveInt(eventPreviewPublicMatch[1]);
+        return await handleGetEventPreviewImage(eventId, env);
+      } catch (err) {
+        console.error("Unhandled event preview image fetch error:", err);
+        return new Response("Not found", { status: 404 });
+      }
+    }
+
+    // Public menu item image serve — delegated to grownotix-guest Worker
+    const menuItemImgPublicMatch = path.match(/^\/api\/menu-item-images\/(\d+)\/([a-zA-Z0-9._-]+)$/);
+    if (method === "GET" && menuItemImgPublicMatch) {
+      try {
+        if (env.GUEST) return await env.GUEST.fetch(request);
+        const evId = parsePositiveInt(menuItemImgPublicMatch[1]);
+        const fileName = menuItemImgPublicMatch[2];
+        return await handleGetMenuItemImage(evId, fileName, env);
+      } catch (err) {
+        console.error("Unhandled menu item image fetch error:", err);
         return new Response("Not found", { status: 404 });
       }
     }
@@ -161,7 +194,7 @@ export default {
 
       // Public route: Dynamic QR lookup (used by admin preview and integrations)
       const qrLookupMatch = path.match(/^\/api\/qr\/([^/]+)$/);
-      if (method === "GET" && qrLookupMatch) {
+      if (method === "GET" && qrLookupMatch && qrLookupMatch[1] !== "next-number") {
         const qrId = decodeURIComponent(qrLookupMatch[1]);
         return await handleGetQrById(qrId, env, cors.headers);
       }
@@ -205,9 +238,19 @@ export default {
         return await handleSetCateringActiveEvent(cateringId, request, env, cors.headers);
       }
 
-      // Catering logo upload / delete (1080 x 1080 px PNG/JPG/WebP stored in R2)
+      // Helper to forward verified admin media/ZIP requests to private grownotix-uploads Worker
+      const forwardToUploads = async () => {
+        const h = new Headers(request.headers);
+        h.set("X-Internal-Gateway", "grownotix-api");
+        return await env.UPLOADS_WORKER.fetch(new Request(request, { headers: h }));
+      };
+
+      // Catering logo upload / delete (delegated to grownotix-uploads Worker)
       const cateringLogoMatch = path.match(/^\/api\/caterings\/(\d+)\/logo$/);
       if (cateringLogoMatch) {
+        if (env.UPLOADS_WORKER && (method === "POST" || method === "DELETE")) {
+          return await forwardToUploads();
+        }
         const cateringId = parsePositiveInt(cateringLogoMatch[1]);
         if (method === "POST") {
           return await handleUploadCateringLogo(cateringId, request, env, cors.headers);
@@ -238,12 +281,38 @@ export default {
       const eventIdMatch = path.match(/^\/api\/events\/(\d+)$/);
       if (eventIdMatch) {
         const eventId = parsePositiveInt(eventIdMatch[1]);
+        if (method === "GET") {
+          return await handleGetEvent(eventId, env, cors.headers);
+        }
         if (method === "PUT") {
           return await handleUpdateEvent(eventId, request, env, cors.headers);
         }
         if (method === "DELETE") {
           return await handleDeleteEvent(eventId, env, cors.headers);
         }
+      }
+
+      // Event OG Preview Image upload / delete (delegated to grownotix-uploads Worker)
+      const eventPreviewAdminMatch = path.match(/^\/api\/events\/(\d+)\/preview-image$/);
+      if (eventPreviewAdminMatch) {
+        if (env.UPLOADS_WORKER && (method === "POST" || method === "DELETE")) {
+          return await forwardToUploads();
+        }
+        const eventId = parsePositiveInt(eventPreviewAdminMatch[1]);
+        if (method === "POST") {
+          return await handleUploadEventPreviewImage(eventId, request, env, cors.headers);
+        }
+        if (method === "DELETE") {
+          return await handleDeleteEventPreviewImage(eventId, env, cors.headers);
+        }
+      }
+
+      // Menu Item Image upload (delegated to grownotix-uploads Worker)
+      const menuItemImgUploadMatch = path.match(/^\/api\/events\/(\d+)\/menu-item-image$/);
+      if (method === "POST" && menuItemImgUploadMatch) {
+        if (env.UPLOADS_WORKER) return await forwardToUploads();
+        const eventId = parsePositiveInt(menuItemImgUploadMatch[1]);
+        return await handleUploadMenuItemImage(eventId, request, env, cors.headers);
       }
 
       // --- MENU BUILDER ---
@@ -258,15 +327,19 @@ export default {
         }
       }
 
-      // --- CUSTOM TEMPLATE ZIP UPLOAD & SAFE PREVIEW ---
+      // --- CUSTOM TEMPLATE ZIP UPLOAD & SAFE PREVIEW (delegated to grownotix-uploads Worker) ---
       const uploadZipMatch = path.match(/^\/api\/events\/(\d+)\/upload-zip$/);
       if (method === "POST" && uploadZipMatch) {
+        if (env.UPLOADS_WORKER) return await forwardToUploads();
         const eventId = parsePositiveInt(uploadZipMatch[1]);
         return await handleUploadZip(eventId, request, env, cors.headers);
       }
 
       const templateInfoMatch = path.match(/^\/api\/events\/(\d+)\/custom-template$/);
       if (templateInfoMatch) {
+        if (env.UPLOADS_WORKER && (method === "GET" || method === "DELETE")) {
+          return await forwardToUploads();
+        }
         const eventId = parsePositiveInt(templateInfoMatch[1]);
         if (method === "GET") {
           return await handleGetCustomTemplatePreview(eventId, env, cors.headers);
@@ -280,6 +353,23 @@ export default {
       if (method === "GET" && path === "/api/qr") {
         return await handleListQrCodes(env, cors.headers);
       }
+      if (method === "GET" && path === "/api/qr/next-number") {
+        let cateringId = parsePositiveInt(url.searchParams.get("catering_id"));
+        const forQrId = sanitizeString(url.searchParams.get("qr_id") || "", 48);
+        if (!cateringId && forQrId && isValidQrId(forQrId)) {
+          const qrRow = await env.DB.prepare(
+            `SELECT COALESCE(q.catering_id, e.catering_id) AS catering_id
+             FROM qr_codes q
+             LEFT JOIN events e ON e.id = q.active_event_id
+             WHERE q.qr_id = ?`
+          )
+            .bind(forQrId)
+            .first();
+          cateringId = qrRow?.catering_id ? Number(qrRow.catering_id) : null;
+        }
+        const nextNum = await generateNextQrNumber(env, cateringId || null);
+        return jsonResponse({ next_number: nextNum, catering_id: cateringId || null }, 200, cors.headers);
+      }
       if (method === "POST" && path === "/api/qr/assign") {
         return await handleAssignQr(request, env, cors.headers);
       }
@@ -290,6 +380,11 @@ export default {
       if (method === "PUT" && qrDesignMatch) {
         const qrId = decodeURIComponent(qrDesignMatch[1]);
         return await handleSaveSingleQrDesign(qrId, request, env, cors.headers);
+      }
+      const qrNumberMatch = path.match(/^\/api\/qr\/([^/]+)\/number$/);
+      if (method === "PUT" && qrNumberMatch) {
+        const qrId = decodeURIComponent(qrNumberMatch[1]);
+        return await handleSetQrNumber(qrId, request, env, cors.headers);
       }
       const qrLogoToggleMatch = path.match(/^\/api\/qr\/([^/]+)\/logo$/);
       if (method === "PUT" && qrLogoToggleMatch) {
@@ -659,12 +754,18 @@ function isValidIsoDate(dateStr) {
   return /^\d{4}-\d{2}-\d{2}$/.test(dateStr);
 }
 
+function buildEventPreviewUrl(eventId, updatedAt) {
+  return `/api/events/${eventId}/preview-image?v=${encodeURIComponent(updatedAt || "")}`;
+}
+
 async function handleListEvents(env, corsHeaders) {
   const { results } = await env.DB.prepare(
     `SELECT
        e.id, e.catering_id, c.catering_name,
        (SELECT q.qr_id FROM qr_codes q WHERE q.active_event_id = e.id ORDER BY q.created_at ASC, q.qr_id ASC LIMIT 1) AS event_qr_id,
+       (SELECT q.qr_number FROM qr_codes q WHERE q.active_event_id = e.id ORDER BY q.created_at ASC, q.qr_id ASC LIMIT 1) AS event_qr_number,
        e.name, e.event_date, e.notes, e.template_id, e.custom_zip_url, e.is_active,
+       e.preview_image_r2_path, e.preview_image_updated_at,
        (SELECT COUNT(*) FROM qr_codes q WHERE q.active_event_id = e.id) AS qr_count,
        (SELECT COUNT(*) FROM reviews r WHERE r.event_id = e.id) AS review_count,
        (SELECT ROUND(AVG(r.rating), 2) FROM reviews r WHERE r.event_id = e.id) AS avg_rating,
@@ -674,7 +775,191 @@ async function handleListEvents(env, corsHeaders) {
      ORDER BY e.event_date DESC, e.id DESC`
   ).all();
 
-  return jsonResponse({ events: results || [] }, 200, corsHeaders);
+  const events = (results || []).map((ev) => ({
+    ...ev,
+    preview_image_url: ev.preview_image_r2_path
+      ? buildEventPreviewUrl(ev.id, ev.preview_image_updated_at)
+      : "",
+  }));
+
+  return jsonResponse({ events }, 200, corsHeaders);
+}
+
+async function handleGetEvent(eventId, env, corsHeaders) {
+  if (!eventId) return jsonResponse({ error: "Invalid event ID." }, 400, corsHeaders);
+
+  const row = await env.DB.prepare(
+    `SELECT
+       e.id, e.catering_id, c.catering_name, c.logo_r2_path AS catering_logo_r2_path, c.updated_at AS catering_updated_at,
+       (SELECT q.qr_id FROM qr_codes q WHERE q.active_event_id = e.id ORDER BY q.created_at ASC, q.qr_id ASC LIMIT 1) AS event_qr_id,
+       (SELECT q.qr_number FROM qr_codes q WHERE q.active_event_id = e.id ORDER BY q.created_at ASC, q.qr_id ASC LIMIT 1) AS event_qr_number,
+       e.name, e.event_date, e.notes, e.template_id, e.custom_zip_url, e.is_active,
+       e.preview_image_r2_path, e.preview_image_updated_at,
+       (SELECT COUNT(*) FROM qr_codes q WHERE q.active_event_id = e.id) AS qr_count,
+       (SELECT COUNT(*) FROM reviews r WHERE r.event_id = e.id) AS review_count,
+       (SELECT ROUND(AVG(r.rating), 2) FROM reviews r WHERE r.event_id = e.id) AS avg_rating,
+       (SELECT uploaded_at FROM custom_templates ct WHERE ct.event_id = e.id ORDER BY ct.uploaded_at DESC, ct.id DESC LIMIT 1) AS custom_template_uploaded_at
+     FROM events e
+     LEFT JOIN caterings c ON c.id = e.catering_id
+     WHERE e.id = ?`
+  )
+    .bind(eventId)
+    .first();
+
+  if (!row) return jsonResponse({ error: "Event not found." }, 404, corsHeaders);
+
+  return jsonResponse(
+    {
+      event: {
+        ...row,
+        preview_image_url: row.preview_image_r2_path
+          ? buildEventPreviewUrl(row.id, row.preview_image_updated_at)
+          : "",
+      },
+    },
+    200,
+    corsHeaders
+  );
+}
+
+async function handleGetEventPreviewImage(eventId, env) {
+  if (!eventId || !env.UPLOADS) {
+    return new Response("Preview image not found", { status: 404 });
+  }
+  const row = await env.DB.prepare("SELECT preview_image_r2_path FROM events WHERE id = ?")
+    .bind(eventId)
+    .first();
+  if (!row || !row.preview_image_r2_path) {
+    return new Response("Preview image not found", { status: 404 });
+  }
+  const obj = await env.UPLOADS.get(row.preview_image_r2_path);
+  if (!obj) {
+    return new Response("Preview image not found", { status: 404 });
+  }
+  const ext = getExtension(row.preview_image_r2_path);
+  const contentType = MIME_BY_EXT[ext] || "image/png";
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      "Content-Type": contentType,
+      "Cache-Control": "public, max-age=86400",
+      "Access-Control-Allow-Origin": "*",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+async function handleUploadEventPreviewImage(eventId, request, env, corsHeaders) {
+  if (!eventId) return jsonResponse({ error: "Invalid event ID." }, 400, corsHeaders);
+  if (!env.UPLOADS) {
+    return jsonResponse({ error: "R2 storage binding (UPLOADS) is not configured." }, 500, corsHeaders);
+  }
+  const existing = await env.DB.prepare(
+    "SELECT id, preview_image_r2_path FROM events WHERE id = ?"
+  )
+    .bind(eventId)
+    .first();
+  if (!existing) return jsonResponse({ error: "Event not found." }, 404, corsHeaders);
+
+  const contentType = request.headers.get("Content-Type") || "";
+  if (!contentType.toLowerCase().includes("multipart/form-data")) {
+    return jsonResponse({ error: "Upload must be sent as multipart/form-data with a 'file' field." }, 400, corsHeaders);
+  }
+  let formData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return jsonResponse({ error: "Invalid multipart form data." }, 400, corsHeaders);
+  }
+  const file = formData.get("file");
+  if (!file || typeof file === "string") {
+    return jsonResponse({ error: "Missing image file in form field 'file'." }, 400, corsHeaders);
+  }
+  if (file.size === 0) {
+    return jsonResponse({ error: "Preview image file is empty." }, 400, corsHeaders);
+  }
+  if (file.size > MAX_LOGO_BYTES) {
+    return jsonResponse({ error: "Preview image exceeds maximum allowed size of 5 MB." }, 413, corsHeaders);
+  }
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const meta = detectImageMeta(bytes);
+  if (!meta) {
+    return jsonResponse(
+      { error: "Only valid PNG, JPG, or WebP images are allowed for the preview image." },
+      400,
+      corsHeaders
+    );
+  }
+
+  const randBytes = new Uint8Array(6);
+  crypto.getRandomValues(randBytes);
+  const randHex = Array.from(randBytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  const r2Path = `event-previews/event-${eventId}/${Date.now()}-${randHex}.${meta.ext}`;
+  const updatedAt = new Date().toISOString();
+
+  await env.UPLOADS.put(r2Path, bytes, {
+    httpMetadata: { contentType: meta.mime },
+    customMetadata: {
+      eventId: String(eventId),
+      width: String(meta.width),
+      height: String(meta.height),
+    },
+  });
+
+  await env.DB.prepare(
+    "UPDATE events SET preview_image_r2_path = ?, preview_image_updated_at = ? WHERE id = ?"
+  )
+    .bind(r2Path, updatedAt, eventId)
+    .run();
+
+  if (existing.preview_image_r2_path && existing.preview_image_r2_path !== r2Path) {
+    try {
+      await env.UPLOADS.delete(existing.preview_image_r2_path);
+    } catch (err) {
+      console.error("Failed to delete previous event preview image from R2:", err);
+    }
+  }
+
+  return jsonResponse(
+    {
+      uploaded: true,
+      preview_image_r2_path: r2Path,
+      preview_image_updated_at: updatedAt,
+      preview_image_url: buildEventPreviewUrl(eventId, updatedAt),
+      width: meta.width,
+      height: meta.height,
+    },
+    201,
+    corsHeaders
+  );
+}
+
+async function handleDeleteEventPreviewImage(eventId, env, corsHeaders) {
+  if (!eventId) return jsonResponse({ error: "Invalid event ID." }, 400, corsHeaders);
+  const existing = await env.DB.prepare(
+    "SELECT id, preview_image_r2_path FROM events WHERE id = ?"
+  )
+    .bind(eventId)
+    .first();
+  if (!existing) return jsonResponse({ error: "Event not found." }, 404, corsHeaders);
+
+  if (existing.preview_image_r2_path && env.UPLOADS) {
+    try {
+      await env.UPLOADS.delete(existing.preview_image_r2_path);
+    } catch (err) {
+      console.error("Failed to delete event preview image from R2:", err);
+    }
+  }
+  await env.DB.prepare(
+    "UPDATE events SET preview_image_r2_path = NULL, preview_image_updated_at = NULL WHERE id = ?"
+  )
+    .bind(eventId)
+    .run();
+
+  return jsonResponse({ deleted: true, id: eventId }, 200, corsHeaders);
 }
 
 async function resolveOptionalCateringId(raw, env) {
@@ -740,10 +1025,11 @@ async function handleCreateEvent(request, env, corsHeaders) {
 
   // Every event automatically gets its OWN separate QR code & live link (locked to its catering)
   const eventQrId = generateQrId();
+  const nextQrNumber = await generateNextQrNumber(env, catCheck.cateringId);
   await env.DB.prepare(
-    "INSERT INTO qr_codes (qr_id, catering_id, active_event_id) VALUES (?, ?, ?)"
+    "INSERT INTO qr_codes (qr_id, catering_id, active_event_id, qr_number) VALUES (?, ?, ?, ?)"
   )
-    .bind(eventQrId, catCheck.cateringId, newEventId)
+    .bind(eventQrId, catCheck.cateringId, newEventId, nextQrNumber)
     .run();
 
   const created = await env.DB.prepare(
@@ -822,10 +1108,10 @@ async function handleUpdateEvent(eventId, request, env, corsHeaders) {
 async function handleDeleteEvent(eventId, env, corsHeaders) {
   if (!eventId) return jsonResponse({ error: "Invalid event ID." }, 400, corsHeaders);
 
-  const existing = await env.DB.prepare("SELECT id FROM events WHERE id = ?").bind(eventId).first();
+  const existing = await env.DB.prepare("SELECT id, preview_image_r2_path FROM events WHERE id = ?").bind(eventId).first();
   if (!existing) return jsonResponse({ error: "Event not found." }, 404, corsHeaders);
 
-  // Clean up R2 files for this event's custom templates ONLY.
+  // Clean up R2 files for this event's custom templates and OG preview image ONLY.
   // Reviews JSON in R2 is kept PERMANENTLY as an archive even after the event is deleted.
   const { results: templates } = await env.DB.prepare(
     "SELECT r2_path FROM custom_templates WHERE event_id = ?"
@@ -834,6 +1120,21 @@ async function handleDeleteEvent(eventId, env, corsHeaders) {
     .all();
 
   if (env.UPLOADS) {
+    if (existing.preview_image_r2_path) {
+      try {
+        await env.UPLOADS.delete(existing.preview_image_r2_path);
+      } catch (err) {
+        console.error("Failed to delete event preview image from R2:", err);
+      }
+    }
+    try {
+      const listed = await env.UPLOADS.list({ prefix: `menu-item-images/event-${eventId}/` });
+      for (const obj of listed.objects || []) {
+        await env.UPLOADS.delete(obj.key);
+      }
+    } catch (err) {
+      console.error("Failed to clean up menu item images from R2:", err);
+    }
     if (Array.isArray(templates)) {
       for (const row of templates) {
         if (row.r2_path) {
@@ -960,7 +1261,23 @@ async function handleSaveMenu(eventId, request, env, corsHeaders) {
         }
         price = Math.round(numericPrice * 100) / 100;
       }
-      normalizedItems.push({ name, description, price });
+      const imageUrl = sanitizeString(item.image_url ?? "", 300);
+      const imageR2Path = sanitizeString(item.image_r2_path ?? "", 300);
+      const safeImageUrl =
+        imageUrl && (/^\/api\/menu-item-images\/\d+\/[a-zA-Z0-9._-]+$/.test(imageUrl) || /^https?:\/\//i.test(imageUrl))
+          ? imageUrl
+          : "";
+      const safeImageR2 =
+        imageR2Path && /^menu-item-images\/event-\d+\/[a-zA-Z0-9._-]+$/.test(imageR2Path)
+          ? imageR2Path
+          : "";
+      normalizedItems.push({
+        name,
+        description,
+        price,
+        ...(safeImageUrl ? { image_url: safeImageUrl } : {}),
+        ...(safeImageR2 ? { image_r2_path: safeImageR2 } : {}),
+      });
     }
 
     normalizedSections.push({ title, items: normalizedItems });
@@ -980,6 +1297,81 @@ async function handleSaveMenu(eventId, request, env, corsHeaders) {
     .run();
 
   return jsonResponse({ saved: true, event_id: eventId, menu: { sections: normalizedSections } }, 200, corsHeaders);
+}
+
+async function handleGetMenuItemImage(eventId, fileName, env) {
+  if (!eventId || !fileName || fileName.includes("..") || !env.UPLOADS) {
+    return new Response("Image not found", { status: 404 });
+  }
+  const key = `menu-item-images/event-${eventId}/${fileName}`;
+  const obj = await env.UPLOADS.get(key);
+  if (!obj) return new Response("Image not found", { status: 404 });
+  const ext = getExtension(fileName);
+  const contentType = MIME_BY_EXT[ext] || "image/jpeg";
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      "Content-Type": contentType,
+      "Cache-Control": "public, max-age=86400",
+      "Access-Control-Allow-Origin": "*",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+async function handleUploadMenuItemImage(eventId, request, env, corsHeaders) {
+  if (!eventId) return jsonResponse({ error: "Invalid event ID." }, 400, corsHeaders);
+  if (!env.UPLOADS) {
+    return jsonResponse({ error: "R2 storage binding (UPLOADS) is not configured." }, 500, corsHeaders);
+  }
+  const existing = await env.DB.prepare("SELECT id FROM events WHERE id = ?").bind(eventId).first();
+  if (!existing) return jsonResponse({ error: "Event not found." }, 404, corsHeaders);
+
+  const contentType = request.headers.get("Content-Type") || "";
+  if (!contentType.toLowerCase().includes("multipart/form-data")) {
+    return jsonResponse({ error: "Upload must be sent as multipart/form-data with a 'file' field." }, 400, corsHeaders);
+  }
+  let formData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return jsonResponse({ error: "Invalid multipart form data." }, 400, corsHeaders);
+  }
+  const file = formData.get("file");
+  if (!file || typeof file === "string") {
+    return jsonResponse({ error: "Missing image file in form field 'file'." }, 400, corsHeaders);
+  }
+  if (file.size === 0) return jsonResponse({ error: "Image file is empty." }, 400, corsHeaders);
+  if (file.size > MAX_LOGO_BYTES) {
+    return jsonResponse({ error: "Image exceeds maximum allowed size of 5 MB." }, 413, corsHeaders);
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const meta = detectImageMeta(bytes);
+  if (!meta) {
+    return jsonResponse({ error: "Only valid PNG, JPG, or WebP images are allowed." }, 400, corsHeaders);
+  }
+  const randBytes = new Uint8Array(6);
+  crypto.getRandomValues(randBytes);
+  const randHex = Array.from(randBytes).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const fileName = `${Date.now()}-${randHex}.${meta.ext}`;
+  const r2Path = `menu-item-images/event-${eventId}/${fileName}`;
+
+  await env.UPLOADS.put(r2Path, bytes, {
+    httpMetadata: { contentType: meta.mime },
+    customMetadata: { eventId: String(eventId), width: String(meta.width), height: String(meta.height) },
+  });
+
+  return jsonResponse(
+    {
+      uploaded: true,
+      image_r2_path: r2Path,
+      image_url: `/api/menu-item-images/${eventId}/${fileName}`,
+      width: meta.width,
+      height: meta.height,
+    },
+    201,
+    corsHeaders
+  );
 }
 
 /* ============================================================================
@@ -1090,29 +1482,166 @@ function parseQrDesignJson(designJson, fallback) {
   }
 }
 
-async function handleSaveSingleQrDesign(qrId, request, env, corsHeaders) {
+function normalizeQrNumber(raw) {
+  if (raw === undefined || raw === null) return { ok: true, value: null };
+  const s = String(raw).trim();
+  if (!s) return { ok: true, value: null };
+  if (/^\d{1}$/.test(s)) return { ok: true, value: `0${s}` };
+  if (/^\d{2}$/.test(s)) return { ok: true, value: s };
+  return { ok: false, error: "QR number must be exactly two digits (00–99)." };
+}
+
+async function generateNextQrNumber(env, cateringId = null) {
+  let results;
+  if (cateringId !== null && cateringId !== undefined) {
+    ({ results } = await env.DB.prepare(
+      `SELECT q.qr_number
+       FROM qr_codes q
+       LEFT JOIN events e ON e.id = q.active_event_id
+       WHERE q.qr_number IS NOT NULL AND q.qr_number != ''
+         AND COALESCE(q.catering_id, e.catering_id) = ?`
+    )
+      .bind(Number(cateringId))
+      .all());
+  } else {
+    ({ results } = await env.DB.prepare(
+      `SELECT q.qr_number
+       FROM qr_codes q
+       LEFT JOIN events e ON e.id = q.active_event_id
+       WHERE q.qr_number IS NOT NULL AND q.qr_number != ''
+         AND COALESCE(q.catering_id, e.catering_id) IS NULL`
+    ).all());
+  }
+  const used = new Set((results || []).map((r) => String(r.qr_number).trim()));
+  for (let n = 1; n <= 99; n++) {
+    const candidate = String(n).padStart(2, "0");
+    if (!used.has(candidate)) return candidate;
+  }
+  if (!used.has("00")) return "00";
+  return "01";
+}
+
+async function findDuplicateQrNumberInCatering(env, cateringId, qrNumber, excludeQrId = "") {
+  if (!qrNumber) return null;
+  if (cateringId !== null && cateringId !== undefined) {
+    return await env.DB.prepare(
+      `SELECT q.qr_id, e.name AS event_name
+       FROM qr_codes q
+       LEFT JOIN events e ON e.id = q.active_event_id
+       WHERE q.qr_number = ?
+         AND q.qr_id != ?
+         AND COALESCE(q.catering_id, e.catering_id) = ?
+       LIMIT 1`
+    )
+      .bind(qrNumber, excludeQrId || "", Number(cateringId))
+      .first();
+  }
+  return await env.DB.prepare(
+    `SELECT q.qr_id, e.name AS event_name
+     FROM qr_codes q
+     LEFT JOIN events e ON e.id = q.active_event_id
+     WHERE q.qr_number = ?
+       AND q.qr_id != ?
+       AND COALESCE(q.catering_id, e.catering_id) IS NULL
+     LIMIT 1`
+  )
+    .bind(qrNumber, excludeQrId || "")
+    .first();
+}
+
+async function handleSetQrNumber(qrId, request, env, corsHeaders) {
   if (!isValidQrId(qrId)) {
     return jsonResponse({ error: "Invalid qr_id format." }, 400, corsHeaders);
   }
-  const existing = await env.DB.prepare("SELECT qr_id FROM qr_codes WHERE qr_id = ?").bind(qrId).first();
+  const existing = await env.DB.prepare(
+    `SELECT q.qr_id, COALESCE(q.catering_id, e.catering_id) AS catering_id
+     FROM qr_codes q
+     LEFT JOIN events e ON e.id = q.active_event_id
+     WHERE q.qr_id = ?`
+  )
+    .bind(qrId)
+    .first();
   if (!existing) {
     return jsonResponse({ error: "QR code not found." }, 404, corsHeaders);
   }
   const parsed = await readJsonBody(request);
   if (parsed.error) return jsonResponse({ error: parsed.error }, 400, corsHeaders);
 
-  const safeDesign = sanitizeQrDesignObject(parsed.data);
-  await env.DB.prepare("UPDATE qr_codes SET design_json = ? WHERE qr_id = ?")
-    .bind(JSON.stringify(safeDesign), qrId)
+  const cateringId = existing.catering_id ? Number(existing.catering_id) : null;
+  let nextNum = null;
+  if (parsed.data.auto) {
+    nextNum = await generateNextQrNumber(env, cateringId);
+  } else {
+    const checked = normalizeQrNumber(parsed.data.qr_number);
+    if (!checked.ok) return jsonResponse({ error: checked.error }, 400, corsHeaders);
+    nextNum = checked.value;
+    if (nextNum) {
+      const dup = await findDuplicateQrNumberInCatering(env, cateringId, nextNum, qrId);
+      if (dup) {
+        return jsonResponse(
+          { error: `QR number "${nextNum}" is already used in this catering${dup.event_name ? ` (${dup.event_name})` : ""}.` },
+          409,
+          corsHeaders
+        );
+      }
+    }
+  }
+
+  await env.DB.prepare("UPDATE qr_codes SET qr_number = ? WHERE qr_id = ?")
+    .bind(nextNum, qrId)
     .run();
 
-  return jsonResponse({ saved: true, qr_id: qrId, design: safeDesign }, 200, corsHeaders);
+  return jsonResponse({ saved: true, qr_id: qrId, qr_number: nextNum }, 200, corsHeaders);
+}
+
+async function handleSaveSingleQrDesign(qrId, request, env, corsHeaders) {
+  if (!isValidQrId(qrId)) {
+    return jsonResponse({ error: "Invalid qr_id format." }, 400, corsHeaders);
+  }
+  const existing = await env.DB.prepare(
+    `SELECT q.qr_id, q.qr_number, COALESCE(q.catering_id, e.catering_id) AS catering_id
+     FROM qr_codes q
+     LEFT JOIN events e ON e.id = q.active_event_id
+     WHERE q.qr_id = ?`
+  )
+    .bind(qrId)
+    .first();
+  if (!existing) {
+    return jsonResponse({ error: "QR code not found." }, 404, corsHeaders);
+  }
+  const parsed = await readJsonBody(request);
+  if (parsed.error) return jsonResponse({ error: parsed.error }, 400, corsHeaders);
+
+  const cateringId = existing.catering_id ? Number(existing.catering_id) : null;
+  const safeDesign = sanitizeQrDesignObject(parsed.data);
+  let qrNumber = existing.qr_number || null;
+  if (parsed.data.qr_number !== undefined) {
+    const checked = normalizeQrNumber(parsed.data.qr_number);
+    if (!checked.ok) return jsonResponse({ error: checked.error }, 400, corsHeaders);
+    qrNumber = checked.value;
+    if (qrNumber) {
+      const dup = await findDuplicateQrNumberInCatering(env, cateringId, qrNumber, qrId);
+      if (dup) {
+        return jsonResponse(
+          { error: `QR number "${qrNumber}" is already used in this catering${dup.event_name ? ` (${dup.event_name})` : ""}.` },
+          409,
+          corsHeaders
+        );
+      }
+    }
+  }
+
+  await env.DB.prepare("UPDATE qr_codes SET design_json = ?, qr_number = ? WHERE qr_id = ?")
+    .bind(JSON.stringify(safeDesign), qrNumber, qrId)
+    .run();
+
+  return jsonResponse({ saved: true, qr_id: qrId, design: safeDesign, qr_number: qrNumber }, 200, corsHeaders);
 }
 
 async function handleListQrCodes(env, corsHeaders) {
   const { results } = await env.DB.prepare(
     `SELECT
-       q.qr_id, q.active_event_id, COALESCE(q.show_logo, 0) AS show_logo, q.design_json, q.created_at,
+       q.qr_id, q.active_event_id, q.qr_number, COALESCE(q.show_logo, 0) AS show_logo, q.design_json, q.created_at,
        e.name AS event_name, e.event_date AS event_date, e.is_active AS event_is_active,
        COALESCE(q.catering_id, e.catering_id) AS catering_id,
        ec.catering_name AS catering_name,
@@ -1142,7 +1671,7 @@ async function handleGetQrById(qrId, env, corsHeaders) {
 
   const row = await env.DB.prepare(
     `SELECT
-       q.qr_id, q.active_event_id, q.created_at,
+       q.qr_id, q.active_event_id, q.qr_number, q.created_at,
        e.id AS e_id, e.name AS e_name, e.event_date AS e_date,
        e.notes AS e_notes, e.template_id AS e_template_id, e.is_active AS e_is_active
      FROM qr_codes q
@@ -1160,6 +1689,7 @@ async function handleGetQrById(qrId, env, corsHeaders) {
     {
       qr_id: row.qr_id,
       active_event_id: row.active_event_id,
+      qr_number: row.qr_number || null,
       created_at: row.created_at,
       event: row.e_id
         ? {
@@ -1251,19 +1781,43 @@ async function handleAssignQr(request, env, corsHeaders) {
     }
   }
 
+  let explicitQrNumber = undefined;
+  if (parsed.data.qr_number !== undefined) {
+    const checked = normalizeQrNumber(parsed.data.qr_number);
+    if (!checked.ok) return jsonResponse({ error: checked.error }, 400, corsHeaders);
+    explicitQrNumber = checked.value;
+    if (explicitQrNumber) {
+      const dup = await findDuplicateQrNumberInCatering(env, lockedCateringId, explicitQrNumber, qrId);
+      if (dup) {
+        return jsonResponse(
+          { error: `QR number "${explicitQrNumber}" is already used in this catering${dup.event_name ? ` (${dup.event_name})` : ""}.` },
+          409,
+          corsHeaders
+        );
+      }
+    }
+  }
+  const assignedNumber =
+    explicitQrNumber !== undefined
+      ? explicitQrNumber
+      : isNewGenerated
+        ? await generateNextQrNumber(env, lockedCateringId)
+        : null;
+
   await env.DB.prepare(
-    `INSERT INTO qr_codes (qr_id, catering_id, active_event_id)
-     VALUES (?, ?, ?)
+    `INSERT INTO qr_codes (qr_id, catering_id, active_event_id, qr_number)
+     VALUES (?, ?, ?, ?)
      ON CONFLICT(qr_id) DO UPDATE SET
        active_event_id = excluded.active_event_id,
-       catering_id = COALESCE(qr_codes.catering_id, excluded.catering_id)`
+       catering_id = COALESCE(qr_codes.catering_id, excluded.catering_id),
+       qr_number = COALESCE(excluded.qr_number, qr_codes.qr_number)`
   )
-    .bind(qrId, lockedCateringId, activeEventId)
+    .bind(qrId, lockedCateringId, activeEventId, assignedNumber)
     .run();
 
   const saved = await env.DB.prepare(
     `SELECT
-       q.qr_id, q.active_event_id, q.created_at,
+       q.qr_id, q.active_event_id, q.qr_number, q.created_at,
        COALESCE(q.catering_id, e.catering_id) AS catering_id,
        ec.catering_name AS catering_name,
        e.name AS event_name, e.event_date AS event_date, e.is_active AS event_is_active
@@ -2514,7 +3068,7 @@ function injectAutoReviewSection(html) {
   return `${html}\n${snippet}`;
 }
 
-async function handleGuestQrPage(qrId, env) {
+async function handleGuestQrPage(qrId, env, requestOrigin) {
   if (!isValidQrId(qrId)) {
     return htmlResponse(
       renderStatusPage("Invalid QR Code", "This link is not formatted correctly. Please scan the table QR code again."),
@@ -2528,6 +3082,7 @@ async function handleGuestQrPage(qrId, env) {
        e.id AS e_id, e.name AS e_name, e.event_date AS e_date,
        e.notes AS e_notes, e.template_id AS e_template_id,
        e.custom_zip_url AS e_custom_zip_url, e.is_active AS e_is_active,
+       e.preview_image_r2_path AS e_preview_path, e.preview_image_updated_at AS e_preview_updated_at,
        c.id AS c_id, c.catering_name AS c_name, c.logo_r2_path AS c_logo_r2_path, c.updated_at AS c_updated_at
      FROM qr_codes q
      LEFT JOIN events e ON e.id = q.active_event_id
@@ -2554,6 +3109,7 @@ async function handleGuestQrPage(qrId, env) {
     );
   }
 
+  const origin = String(requestOrigin || "https://grownotix-api.grownotix.workers.dev").replace(/\/+$/, "");
   const event = {
     id: row.e_id,
     name: row.e_name,
@@ -2562,6 +3118,12 @@ async function handleGuestQrPage(qrId, env) {
     catering_logo_url: row.c_id && row.c_logo_r2_path
       ? `/api/caterings/${row.c_id}/logo?v=${encodeURIComponent(row.c_updated_at || "")}`
       : "",
+    preview_image_url: row.e_preview_path
+      ? `${origin}${buildEventPreviewUrl(row.e_id, row.e_preview_updated_at)}`
+      : row.c_id && row.c_logo_r2_path
+        ? `${origin}/api/caterings/${row.c_id}/logo?v=${encodeURIComponent(row.c_updated_at || "")}`
+        : "",
+    share_url: `${origin}/qr/${encodeURIComponent(qrId)}`,
     event_date: row.e_date,
     notes: row.e_notes,
     template_id: row.e_template_id,
@@ -2569,6 +3131,21 @@ async function handleGuestQrPage(qrId, env) {
   };
 
   const reviewBundle = await fetchEventReviewBundle(env, event.id);
+
+  // Load menu once so item photos appear in both the default menu AND the review gallery
+  const menuRow = await env.DB.prepare("SELECT menu_json FROM menus WHERE event_id = ?")
+    .bind(event.id)
+    .first();
+
+  let menu = { sections: [] };
+  if (menuRow?.menu_json) {
+    try {
+      const parsed = JSON.parse(menuRow.menu_json);
+      if (parsed && Array.isArray(parsed.sections)) menu = parsed;
+    } catch {
+      menu = { sections: [] };
+    }
+  }
 
   // If the event has a custom .zip template stored in R2, render it safely inside a sandboxed full-screen iframe
   if (event.custom_zip_url && env.UPLOADS) {
@@ -2593,7 +3170,7 @@ async function handleGuestQrPage(qrId, env) {
           // Keep the designer's custom menu clean — do NOT inject an inline review form onto the menu.
           // Live guest reviews open exclusively from the right-side Review button & slide-over panel.
           return htmlResponse(
-            renderCustomTemplateGuestPage(qrId, event, rawPreviewHtml, reviewBundle, reviewLink),
+            renderCustomTemplateGuestPage(qrId, event, rawPreviewHtml, reviewBundle, reviewLink, menu),
             200
           );
         }
@@ -2602,20 +3179,6 @@ async function handleGuestQrPage(qrId, env) {
   }
 
   // Otherwise render the default Grownotix mobile-first menu + guest reviews page
-  const menuRow = await env.DB.prepare("SELECT menu_json FROM menus WHERE event_id = ?")
-    .bind(event.id)
-    .first();
-
-  let menu = { sections: [] };
-  if (menuRow?.menu_json) {
-    try {
-      const parsed = JSON.parse(menuRow.menu_json);
-      if (parsed && Array.isArray(parsed.sections)) menu = parsed;
-    } catch {
-      menu = { sections: [] };
-    }
-  }
-
   return htmlResponse(renderDefaultGuestMenuPage(qrId, event, menu, reviewBundle), 200);
 }
 
@@ -2673,6 +3236,10 @@ function getReviewWidgetStyles() {
     .gx-rev-item:first-child { border-top: none; padding-top: 0; }
     .gx-rev-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 13px; }
     .gx-rev-text { margin: 0; font-size: 14px; color: #1b2420; line-height: 1.45; }
+    .gx-dish-strip { display: flex; gap: 10px; overflow-x: auto; padding: 2px 0 12px; margin-bottom: 12px; border-bottom: 1px dashed #dde5ec; }
+    .gx-dish-card { flex: 0 0 88px; display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
+    .gx-dish-card img { width: 78px; height: 78px; border-radius: 12px; object-fit: cover; border: 1px solid #dde5ec; background: #f2f5f7; display: block; }
+    .gx-dish-card span { font-size: 11px; font-weight: 600; color: #0D1D31; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   `;
 }
 
@@ -2807,8 +3374,30 @@ function getReviewWidgetScript(qrId) {
   </script>`;
 }
 
-function renderReviewFormMarkup() {
+function renderReviewDishGallery(menu) {
+  const sections = Array.isArray(menu?.sections) ? menu.sections : [];
+  const itemsWithPhotos = [];
+  for (const sec of sections) {
+    for (const item of Array.isArray(sec?.items) ? sec.items : []) {
+      if (item && item.image_url) {
+        itemsWithPhotos.push({ name: item.name || "Dish", image_url: item.image_url });
+      }
+    }
+  }
+  if (!itemsWithPhotos.length) return "";
+  const cards = itemsWithPhotos
+    .slice(0, 24)
+    .map(
+      (it) =>
+        `<div class="gx-dish-card"><img src="${escapeHtmlServer(it.image_url)}" alt="${escapeHtmlServer(it.name)}" loading="lazy" /><span>${escapeHtmlServer(it.name)}</span></div>`
+    )
+    .join("");
+  return `<div class="gx-dish-strip" aria-label="Dishes served">${cards}</div>`;
+}
+
+function renderReviewFormMarkup(menu) {
   return `
+    ${renderReviewDishGallery(menu)}
     <p class="gx-muted" style="margin:0 0 12px;">Your review is private and sent directly to the catering team.</p>
     <form id="gx-review-form">
       <div style="margin-bottom:10px;">
@@ -2835,7 +3424,38 @@ function renderReviewFormMarkup() {
     </form>`;
 }
 
-function renderCustomTemplateGuestPage(qrId, event, templateHtml, reviewBundle, reviewLink) {
+function buildOpenGraphTags(event) {
+  const title = event.catering_name
+    ? `${event.name} — ${event.catering_name}`
+    : `${event.name} — Grownotix`;
+  const descParts = [];
+  if (event.catering_name) descParts.push(event.catering_name);
+  if (event.event_date) descParts.push(event.event_date);
+  if (event.notes) descParts.push(String(event.notes).slice(0, 140));
+  const description = descParts.length
+    ? descParts.join(" · ")
+    : "View the live event menu and share your review on Grownotix.";
+
+  const tags = [
+    `<meta name="description" content="${escapeHtmlServer(description)}" />`,
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:site_name" content="Grownotix" />`,
+    `<meta property="og:title" content="${escapeHtmlServer(title)}" />`,
+    `<meta property="og:description" content="${escapeHtmlServer(description)}" />`,
+    `<meta property="og:url" content="${escapeHtmlServer(event.share_url || "")}" />`,
+    `<meta name="twitter:card" content="${event.preview_image_url ? "summary_large_image" : "summary"}" />`,
+    `<meta name="twitter:title" content="${escapeHtmlServer(title)}" />`,
+    `<meta name="twitter:description" content="${escapeHtmlServer(description)}" />`,
+  ];
+  if (event.preview_image_url) {
+    tags.push(`<meta property="og:image" content="${escapeHtmlServer(event.preview_image_url)}" />`);
+    tags.push(`<meta property="og:image:alt" content="${escapeHtmlServer(title)}" />`);
+    tags.push(`<meta name="twitter:image" content="${escapeHtmlServer(event.preview_image_url)}" />`);
+  }
+  return tags.join("\n  ");
+}
+
+function renderCustomTemplateGuestPage(qrId, event, templateHtml, reviewBundle, reviewLink, menu) {
   const showFloatingFab = !(reviewLink && reviewLink.has_custom_hook);
   return `<!DOCTYPE html>
 <html lang="en">
@@ -2843,6 +3463,7 @@ function renderCustomTemplateGuestPage(qrId, event, templateHtml, reviewBundle, 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtmlServer(event.name)} — Grownotix</title>
+  ${buildOpenGraphTags(event)}
   <style>
     html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #fff;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1b2420; }
@@ -2894,7 +3515,7 @@ function renderCustomTemplateGuestPage(qrId, event, templateHtml, reviewBundle, 
         </div>
         <button type="button" id="gx-drawer-close" class="gx-close" aria-label="Close">&times;</button>
       </div>
-      ${renderReviewFormMarkup()}
+      ${renderReviewFormMarkup(menu)}
     </div>
   </div>
 
@@ -2915,15 +3536,20 @@ function renderDefaultGuestMenuPage(qrId, event, menu, reviewBundle) {
           const itemsHtml = items.length
             ? items
                 .map((item) => {
-                  const hasPrice = item.price !== "" && item.price !== null && item.price !== undefined;
-                  const priceText = hasPrice ? Number(item.price).toFixed(2).replace(/\.00$/, "") : "";
+                  const thumb = item.image_url
+                    ? `<img class="item-thumb" src="${escapeHtmlServer(item.image_url)}" alt="${escapeHtmlServer(item.name)}" loading="lazy" />`
+                    : "";
                   return `
                   <div class="menu-item">
-                    <div class="menu-item-top">
-                      <span class="item-name">${escapeHtmlServer(item.name)}</span>
-                      ${hasPrice ? `<span class="item-price">${escapeHtmlServer(priceText)}</span>` : ""}
+                    <div class="menu-item-flex">
+                      ${thumb}
+                      <div class="menu-item-body">
+                        <div class="menu-item-top">
+                          <span class="item-name">${escapeHtmlServer(item.name)}</span>
+                        </div>
+                        ${item.description ? `<p class="item-desc">${escapeHtmlServer(item.description)}</p>` : ""}
+                      </div>
                     </div>
-                    ${item.description ? `<p class="item-desc">${escapeHtmlServer(item.description)}</p>` : ""}
                   </div>`;
                 })
                 .join("")
@@ -2943,6 +3569,7 @@ function renderDefaultGuestMenuPage(qrId, event, menu, reviewBundle) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtmlServer(event.name)} — Menu | Grownotix</title>
+  ${buildOpenGraphTags(event)}
   <style>
     *, *::before, *::after { box-sizing: border-box; }
     body { margin: 0; background: #F8F9FA; color: #0B192C;
@@ -2968,6 +3595,9 @@ function renderDefaultGuestMenuPage(qrId, event, menu, reviewBundle) {
       padding-bottom: 8px; border-bottom: 2px solid #E6F7F2; }
     .menu-item { padding: 11px 0; border-bottom: 1px dashed #DDE5EC; }
     .menu-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .menu-item-flex { display: flex; align-items: center; gap: 12px; }
+    .item-thumb { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; border: 1px solid #DDE5EC; background: #F2F5F7; flex-shrink: 0; display: block; }
+    .menu-item-body { min-width: 0; flex: 1; }
     .menu-item-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
     .item-name { font-weight: 600; font-size: 16px; color: #0B192C; }
     .item-price { font-weight: 700; font-size: 15px; color: #10B981; white-space: nowrap; }
@@ -2995,7 +3625,7 @@ function renderDefaultGuestMenuPage(qrId, event, menu, reviewBundle) {
 
     <section class="reviews-card" id="reviews">
       <h2 class="reviews-title">Guest Reviews</h2>
-      ${renderReviewFormMarkup()}
+      ${renderReviewFormMarkup(menu)}
     </section>
 
     <p class="footer">${event.catering_name ? `<strong>${escapeHtmlServer(event.catering_name)}</strong> &middot; ` : ""}Powered by <strong>Grownotix</strong> &middot; Dynamic QR Catering</p>
